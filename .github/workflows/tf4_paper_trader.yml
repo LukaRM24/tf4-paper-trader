@@ -2,8 +2,10 @@ name: TF4-VTR-CHAMP Cloud Paper Trader
 
 on:
   schedule:
-    # Mon-Fri 21:30 UTC (16:30 EST / 17:30 EDT — right after NY & CBOE VIX close!)
+    # 1) Mon-Fri 21:30 UTC (16:30 EST) — processes daily NY & CBOE VIX close + updates dashboard
     - cron: '30 21 * * 1-5'
+    # 2) Mon-Fri 14:35 UTC (09:35 EST) — reconciles any Alpaca Paper Long<->Short flip after open bell
+    - cron: '35 14 * * 1-5'
   workflow_dispatch:
 
 permissions:

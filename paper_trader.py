@@ -97,7 +97,12 @@ def append_equity_csv(row: dict):
     df[cols].to_csv(EQUITY_CSV, index=False)
 
 
-def sync_alpaca_paper(asset: str, side_int: int, target_notional: float, px_now: float):
+def sync_alpaca_paper(asset: str, side_int: int, target_lev: float, px_now: float):
+    """
+    Mirror target sleeve exposure onto FREE Alpaca Paper Trading (paper-api.alpaca.markets).
+    Auto-scales to your actual Alpaca Paper equity (recommended $10,000+ so US Reg-T allows
+    shorting ETFs and whole-share rounding on SPY/QQQ/GLD/SLV is accurate).
+    """
     key = os.environ.get("ALPACA_API_KEY", "").strip()
     sec = os.environ.get("ALPACA_SECRET_KEY", "").strip()
     if not key or not sec:
@@ -116,18 +121,46 @@ def sync_alpaca_paper(asset: str, side_int: int, target_notional: float, px_now:
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode("utf-8")
 
-    _req("DELETE", f"/positions/{sym}")
-    if side_int == 0 or target_notional < MIN_NOTIONAL[asset]:
-        return f"Alpaca {sym}: CLOSED/FLAT"
+    # Read actual Alpaca Paper equity & current open qty on symbol
+    ac_code, ac_data = _req("GET", "/account")
+    if ac_code != 200 or not isinstance(ac_data, dict):
+        return f"Alpaca auth/account error: HTTP {ac_code}"
+    alp_eq = float(ac_data.get("equity", 0.0))
 
-    side_str = "buy" if side_int > 0 else "sell"
-    order_body = {"symbol": sym, "side": side_str, "type": "market", "time_in_force": "day"}
-    if side_int > 0:
-        order_body["notional"] = str(round(target_notional, 2))
-    else:
-        order_body["qty"] = str(max(1, int(round(target_notional / max(px_now, 1.0)))))
-    code, _ = _req("POST", "/orders", order_body)
-    return f"Alpaca {sym} {side_str.upper()}: HTTP {code}"
+    p_code, p_data = _req("GET", f"/positions/{sym}")
+    cur_qty = float(p_data.get("qty", 0.0)) if (p_code == 200 and isinstance(p_data, dict)) else 0.0
+    if p_code == 200 and isinstance(p_data, dict) and p_data.get("side") == "short":
+        cur_qty = -abs(cur_qty)
+
+    # Cancel any stale open orders on this symbol first
+    o_code, o_list = _req("GET", f"/orders?status=open&symbols={sym}")
+    if o_code == 200 and isinstance(o_list, list):
+        for od in o_list:
+            _req("DELETE", f"/orders/{od['id']}")
+
+    # Compute exact target whole-share delta (works cleanly for Long, Short, & Flips!)
+    # Note: Alpaca Reg-T caps overnight gross margin at 2.0x; cap per-sleeve at 0.8x on Alpaca ETFs
+    alp_lev = min(target_lev, 1.5) if side_int != 0 else 0.0
+    target_notional = alp_eq * alp_lev
+    target_qty = int(round(target_notional / max(px_now, 1.0))) * side_int if side_int != 0 else 0
+
+    delta = target_qty - int(round(cur_qty))
+    if delta == 0:
+        return f"Alpaca {sym}: Already at target ({target_qty} sh)"
+
+    # If crossing zero (Long -> Short or Short -> Long), Alpaca requires closing first when flatting
+    if cur_qty != 0 and ((cur_qty > 0 and target_qty < 0) or (cur_qty < 0 and target_qty > 0)):
+        c_code, _ = _req("DELETE", f"/positions/{sym}")
+        return f"Alpaca {sym}: Closing {int(cur_qty)} sh first (HTTP {c_code}); run again after market open to open {target_qty} sh"
+
+    side_str = "buy" if delta > 0 else "sell"
+    code, resp = _req("POST", "/orders", {
+        "symbol": sym, "qty": str(abs(delta)),
+        "side": side_str, "type": "market", "time_in_force": "day",
+    })
+    if code >= 300:
+        return f"Alpaca {sym} {side_str.upper()} {abs(delta)} sh FAILED: HTTP {code} {str(resp)[:160]}"
+    return f"Alpaca {sym} {side_str.upper()} {abs(delta)} sh (target {target_qty} sh @ {alp_lev:.2f}x): HTTP {code}"
 
 
 def send_discord_alert(msg: str):
@@ -308,8 +341,6 @@ def run_paper_step(use_alpaca: bool = False):
                 })
                 del st["positions"][asset]
                 all_events.append(f"[{asof_str}] STOP-OUT {asset} @ ${exit_px:.2f} (Net ${net:+.2f})")
-                if use_alpaca and is_latest_day:
-                    sync_alpaca_paper(asset, 0, 0.0, exit_px)
             elif days_elapsed > 0:
                 roll_step = pos["notional"] * ANN_ROLL * (days_elapsed / 365.0)
                 st["cash"] -= roll_step
@@ -399,8 +430,6 @@ def run_paper_step(use_alpaca: bool = False):
                 cur_gross_lev -= pos["lev"]
                 del st["positions"][asset]
                 all_events.append(f"[{asof_str}] EXIT {asset} @ ${px:.2f} (Net ${net:+.2f})")
-                if use_alpaca and is_latest_day and des == 0:
-                    sync_alpaca_paper(asset, 0, 0.0, px)
 
             if des != 0 and des != prev_s:
                 lev = min(min(rp / st_dist, 4.0) * dd_mult, max(0.0, 8.0 - cur_gross_lev))
@@ -419,8 +448,6 @@ def run_paper_step(use_alpaca: bool = False):
                     }
                     cur_gross_lev += lev
                     all_events.append(f"[{asof_str}] OPEN {'LONG' if des>0 else 'SHORT'} {asset} ({proxy}) @ ${px:.2f} | ${notional:,.2f} ({lev:.2f}x)")
-                    if use_alpaca and is_latest_day:
-                        all_events.append("  -> " + sync_alpaca_paper(asset, des, notional, px))
 
             st["cur_state"][asset] = des
 
@@ -446,6 +473,16 @@ def run_paper_step(use_alpaca: bool = False):
             st["history_events"] = (st.get("history_events", []) + all_events)[-100:]
             send_discord_alert(f"**TF4-VTR-CHAMP Paper Update ({macro['asof_date']})**\nEq: `${st['equity']:,.2f}` | VIX/3M: `{macro['vix_ratio']:.4f}` ({macro['regime']})\n" + "\n".join(all_events))
         save_state(st)
+
+    if use_alpaca:
+        print("Reconciling live positions with Alpaca Paper API...")
+        tot_lev = sum(p["lev"] for p in st["positions"].values())
+        alp_scale = (1.85 / tot_lev) if tot_lev > 1.85 else 1.0
+        for asset, proxy in ASSET_TO_PROXY.items():
+            px_now = float(aligned[proxy]["c"].iloc[-1])
+            p = st["positions"].get(asset)
+            msg = sync_alpaca_paper(asset, p["side"], p["lev"] * alp_scale, px_now) if p else sync_alpaca_paper(asset, 0, 0.0, px_now)
+            print(f"  {msg}")
 
     build_dashboard(st, macro)
     print(f"Done! As-Of {macro['asof_date']} | Equity ${st['equity']:,.2f} | VIX/3M {macro['vix_ratio']:.4f} ({macro['regime']})")
