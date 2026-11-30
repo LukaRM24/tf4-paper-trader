@@ -2,10 +2,12 @@ name: TF4-VTR-CHAMP Cloud Paper Trader
 
 on:
   schedule:
-    # 1) Mon-Fri 21:30 UTC (16:30 EST) — processes daily NY & CBOE VIX close + updates dashboard
-    - cron: '30 21 * * 1-5'
-    # 2) Mon-Fri 14:35 UTC (09:35 EST) — reconciles any Alpaca Paper Long<->Short flip after open bell
+    # Hourly live refresh during US market hours + daily NY close signal (Mon-Fri):
+    #   14:35 UTC (09:35 EST open bell) -> finishes any flip + arms GTC stops
+    #   15:30–20:30 UTC (hourly live US session) -> refreshes live prices, Alpaca balance & dashboard
+    #   21:30 UTC (16:30 EST NY close) -> evaluates exact daily TF4-VTR-CHAMP close signals!
     - cron: '35 14 * * 1-5'
+    - cron: '30 15-21 * * 1-5'
   workflow_dispatch:
 
 permissions:
@@ -43,5 +45,5 @@ jobs:
           git config user.name "TF4-Paper-Bot"
           git config user.email "bot@users.noreply.github.com"
           git add paper_state.json paper_trades.csv paper_equity.csv paper_dashboard.html index.html || true
-          git diff --staged --quiet || git commit -m "Daily TF4 paper update $(date -u +%Y-%m-%d)"
+          git diff --staged --quiet || git commit -m "Live TF4 update $(date -u +%Y-%m-%d_%H:%M_UTC)"
           git push
