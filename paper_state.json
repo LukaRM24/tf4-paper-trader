@@ -1,0 +1,54 @@
+{
+  "strategy": "TF4-VTR-CHAMP (Trial N=11)",
+  "start_capital": 1000.0,
+  "cash": 999.5955730648205,
+  "equity": 999.5955730648205,
+  "peak_equity": 1000.0,
+  "last_date": "2026-11-30",
+  "cur_state": {
+    "SPX": 0,
+    "NSX": 0,
+    "GOLD": 1,
+    "SILVER": 1
+  },
+  "positions": {
+    "GOLD": {
+      "proxy": "GLD",
+      "side": 1,
+      "entry_date": "2026-11-30",
+      "entry_px": 332.489990234375,
+      "last_px": 332.489990234375,
+      "last_upnl": 0.0,
+      "stop_px": 310.926457747381,
+      "qty": 3.0143484162070653,
+      "notional": 1002.240675467691,
+      "lev": 1.002240675467691,
+      "entry_fee": 0.25056016886692273,
+      "roll_accrued": 0.0,
+      "reason": "Hedge-Stress Zero-Lag Metal Surge"
+    },
+    "SILVER": {
+      "proxy": "SLV",
+      "side": 1,
+      "entry_date": "2026-11-30",
+      "entry_px": 38.82899856567383,
+      "last_px": 38.82899856567383,
+      "last_upnl": 0.0,
+      "stop_px": 34.728235016704225,
+      "qty": 15.850706636409818,
+      "notional": 615.4670652500735,
+      "lev": 0.6154670652500734,
+      "entry_fee": 0.15386676631251836,
+      "roll_accrued": 0.0,
+      "reason": "Hedge-Stress Zero-Lag Metal Surge"
+    }
+  },
+  "total_trades": 0,
+  "wins": 0,
+  "realized_pnl": 0.0,
+  "total_fees": 0.40442693517944106,
+  "history_events": [
+    "[2026-11-30] OPEN LONG GOLD (GLD) @ $332.49 | $1,002.24 (1.00x) | Stop $310.93",
+    "[2026-11-30] OPEN LONG SILVER (SLV) @ $38.83 | $615.47 (0.62x) | Stop $34.73"
+  ]
+}

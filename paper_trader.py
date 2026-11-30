@@ -1,0 +1,458 @@
+"""
+TF4-VTR-CHAMP — Zero-Cost Cloud Paper Trading Engine ($1,000 Start)
+===================================================================
+Designed for 100% FREE GitHub Actions + GitHub Pages automation ($0/month, laptop can stay OFF forever!).
+
+Features:
+  1. Sequential multi-day catch-up: even if a day is missed, replays every completed NY close in order.
+  2. Exact TF4-VTR-CHAMP (Trial N=11) hardcoded rules + intrabar 3xADR stop check +
+     realistic 2.5 bps/side cost & 0.5%/yr roll + causal -20% DD throttle (0.55x).
+  3. Zero sign-ups required (uses free Yahoo Finance feeds: ^VIX, ^VIX3M, SPY, QQQ, GLD, SLV, TLT).
+  4. Optional FREE Alpaca Paper Broker mirroring (env: ALPACA_API_KEY, ALPACA_SECRET_KEY).
+  5. Optional FREE Discord phone alerts (env: DISCORD_WEBHOOK_URL).
+  6. Auto-generates index.html + paper_dashboard.html (mobile-friendly GitHub Pages dashboard!).
+"""
+import argparse
+import json
+import os
+import urllib.request
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+PAPER_DIR = os.path.dirname(os.path.abspath(__file__))
+STATE_FILE = os.path.join(PAPER_DIR, "paper_state.json")
+TRADES_CSV = os.path.join(PAPER_DIR, "paper_trades.csv")
+EQUITY_CSV = os.path.join(PAPER_DIR, "paper_equity.csv")
+DASH_HTML = os.path.join(PAPER_DIR, "paper_dashboard.html")
+INDEX_HTML = os.path.join(PAPER_DIR, "index.html")
+
+YAHOO_SYMBOLS = {
+    "VIX": "^VIX", "VIX3M": "^VIX3M",
+    "SPY": "SPY", "QQQ": "QQQ", "GLD": "GLD", "SLV": "SLV", "TLT": "TLT",
+}
+ASSET_TO_PROXY = {"SPX": "SPY", "NSX": "QQQ", "GOLD": "GLD", "SILVER": "SLV"}
+MIN_NOTIONAL = {"SPX": 50.0, "NSX": 50.0, "GOLD": 20.0, "SILVER": 20.0}
+
+ONE_WAY_COST = 0.00025   # 1.5 bps comm + 1.0 bps spread
+STOP_SLIP = 0.00015      # extra 1.5 bps stop slippage
+ANN_ROLL = 0.005         # 0.5%/yr institutional roll drag
+
+
+def fetch_yahoo_daily(symbol: str, range_str: str = "2y") -> pd.DataFrame:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range={range_str}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    res = data["chart"]["result"][0]
+    ts = res["timestamp"]
+    q = res["indicators"]["quote"][0]
+    dt = pd.to_datetime(ts, unit="s", utc=True).tz_convert("America/New_York").normalize().tz_localize(None)
+    df = pd.DataFrame({"o": q["open"], "h": q["high"], "l": q["low"], "c": q["close"]}, index=dt)
+    return df[~df.index.duplicated(keep="last")].dropna()
+
+
+def load_state() -> dict:
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {
+        "strategy": "TF4-VTR-CHAMP (Trial N=11)",
+        "start_capital": 1000.0,
+        "cash": 1000.0,
+        "equity": 1000.0,
+        "peak_equity": 1000.0,
+        "last_date": None,
+        "cur_state": {"SPX": 0, "NSX": 0, "GOLD": 0, "SILVER": 0},
+        "positions": {},
+        "total_trades": 0,
+        "wins": 0,
+        "realized_pnl": 0.0,
+        "total_fees": 0.0,
+        "history_events": [],
+    }
+
+
+def save_state(st: dict):
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(st, f, indent=2)
+
+
+def append_trade_csv(tr: dict):
+    cols = ["trade_id", "asset", "proxy", "side", "entry_date", "exit_date", "entry_px", "exit_px",
+            "qty", "notional", "gross_pnl", "fees", "roll", "net_pnl", "roi_pct", "exit_reason"]
+    exists = os.path.exists(TRADES_CSV)
+    pd.DataFrame([tr])[cols].to_csv(TRADES_CSV, mode="a", header=not exists, index=False)
+
+
+def append_equity_csv(row: dict):
+    cols = ["date", "equity", "cash", "upnl", "drawdown_pct", "gross_lev", "vix", "vix3m", "vix_ratio", "regime"]
+    if os.path.exists(EQUITY_CSV):
+        df = pd.read_csv(EQUITY_CSV)
+        df = df[df["date"] != row["date"]]
+        df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    else:
+        df = pd.DataFrame([row])
+    df[cols].to_csv(EQUITY_CSV, index=False)
+
+
+def sync_alpaca_paper(asset: str, side_int: int, target_notional: float, px_now: float):
+    key = os.environ.get("ALPACA_API_KEY", "").strip()
+    sec = os.environ.get("ALPACA_SECRET_KEY", "").strip()
+    if not key or not sec:
+        return "Alpaca skipped (no env keys)"
+    sym = ASSET_TO_PROXY[asset]
+    base = "https://paper-api.alpaca.markets/v2"
+    headers = {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": sec, "Content-Type": "application/json"}
+
+    def _req(method, path, body=None):
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        r = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=15) as resp:
+                txt = resp.read().decode("utf-8")
+                return resp.status, (json.loads(txt) if txt else {})
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8")
+
+    _req("DELETE", f"/positions/{sym}")
+    if side_int == 0 or target_notional < MIN_NOTIONAL[asset]:
+        return f"Alpaca {sym}: CLOSED/FLAT"
+
+    side_str = "buy" if side_int > 0 else "sell"
+    order_body = {"symbol": sym, "side": side_str, "type": "market", "time_in_force": "day"}
+    if side_int > 0:
+        order_body["notional"] = str(round(target_notional, 2))
+    else:
+        order_body["qty"] = str(max(1, int(round(target_notional / max(px_now, 1.0)))))
+    code, _ = _req("POST", "/orders", order_body)
+    return f"Alpaca {sym} {side_str.upper()}: HTTP {code}"
+
+
+def send_discord_alert(msg: str):
+    url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    if not url:
+        return
+    try:
+        data = json.dumps({"content": msg[:1900]}).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": "TF4-Paper/1.0"})
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception:
+        pass
+
+
+def build_dashboard(st: dict, macro: dict):
+    eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
+    tr_df = pd.read_csv(TRADES_CSV) if os.path.exists(TRADES_CSV) else pd.DataFrame()
+
+    pos_rows = ""
+    for a in ("SPX", "NSX", "GOLD", "SILVER"):
+        p = st["positions"].get(a)
+        if p:
+            col = "#22c55e" if p["side"] > 0 else "#ef4444"
+            s_lbl = "LONG" if p["side"] > 0 else "SHORT"
+            upnl = p.get("last_upnl", 0.0)
+            u_col = "#22c55e" if upnl >= 0 else "#ef4444"
+            pos_rows += (
+                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td style='color:{col};font-weight:700'>{s_lbl}</td>"
+                f"<td>{p['entry_date']}</td><td>${p['entry_px']:.2f}</td><td>${p.get('last_px', p['entry_px']):.2f}</td>"
+                f"<td style='color:#f59e0b'>${p['stop_px']:.2f}</td><td>${p['notional']:,.2f} ({p['lev']:.2f}x)</td>"
+                f"<td style='color:{u_col};font-weight:700'>${upnl:+,.2f}</td><td style='color:#94a3b8'>{p['reason']}</td></tr>"
+            )
+        else:
+            pos_rows += f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td style='color:#64748b'>FLAT</td><td>—</td><td>—</td><td>—</td><td>—</td><td>$0.00</td><td>$0.00</td><td style='color:#64748b'>Waiting for regime signal</td></tr>"
+
+    tr_rows = ""
+    if len(tr_df) > 0:
+        for _, r in tr_df.tail(30).iloc[::-1].iterrows():
+            pc = "#22c55e" if r["net_pnl"] >= 0 else "#ef4444"
+            sc = "#22c55e" if r["side"] == "LONG" else "#ef4444"
+            tr_rows += (
+                f"<tr><td>#{int(r['trade_id'])}</td><td><b>{r['asset']}</b></td><td style='color:{sc}'>{r['side']}</td>"
+                f"<td>{r['entry_date']} → {r['exit_date']}</td><td>${r['entry_px']:.2f} → ${r['exit_px']:.2f}</td>"
+                f"<td style='color:{pc};font-weight:700'>${r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td><td>{r['exit_reason']}</td></tr>"
+            )
+    else:
+        tr_rows = "<tr><td colspan='7' style='text-align:center;color:#64748b;padding:18px'>No closed trades yet — live positions are active and tracking automatically!</td></tr>"
+
+    svg_eq = "<div style='color:#64748b;font-size:12px;padding:18px;text-align:center'>Equity curve plots automatically starting Day 2!</div>"
+    if len(eq_df) >= 2:
+        vals = eq_df["equity"].to_numpy(dtype=float)
+        mn, mx = min(vals) * 0.99, max(vals) * 1.01
+        if mx <= mn:
+            mx = mn + 10.0
+        W, H = 960, 160
+        pts = " ".join(f"{(i/(len(vals)-1))*(W-20)+10:.1f},{H-15-((v-mn)/(mx-mn))*(H-30):.1f}" for i, v in enumerate(vals))
+        svg_eq = f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto'><polyline fill='none' stroke='#22c55e' stroke-width='2.5' points='{pts}'/></svg>"
+
+    tot_ret = (st["equity"] / st["start_capital"] - 1.0) * 100.0
+    wr = (st["wins"] / st["total_trades"] * 100.0) if st["total_trades"] > 0 else 0.0
+    dd = (st["equity"] / st["peak_equity"] - 1.0) * 100.0
+    rc = "#ef4444" if macro["vix_ratio"] >= 1.0 else ("#f59e0b" if macro["vix_ratio"] >= 0.90 else "#14b8a6")
+
+    html = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TF4-VTR-CHAMP Live Paper Portfolio ($1,000)</title>
+<style>
+  body{{background:#0f172a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:18px;margin:0;font-size:13px}}
+  .wrap{{max-width:1200px;margin:0 auto}}
+  .hdr{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:14px;margin-bottom:16px;flex-wrap:wrap;gap:10px}}
+  .kpis{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}}
+  .kpi{{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:13px}}
+  .lbl{{color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.5px}}
+  .val{{font-size:20px;font-weight:700;margin-top:4px}}
+  .card{{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:14px;margin-bottom:16px;overflow-x:auto}}
+  h2{{font-size:14px;margin:0 0 12px 0;color:#f8fafc}}
+  table{{width:100%;border-collapse:collapse;min-width:640px}}
+  th,td{{padding:9px 10px;text-align:left;border-bottom:1px solid #334155}}
+  th{{color:#94a3b8;font-size:11px;text-transform:uppercase;background:#0f172a}}
+  .pill{{display:inline-block;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700}}
+</style></head><body><div class="wrap">
+  <div class="hdr">
+    <div>
+      <h1 style="margin:0;font-size:19px">TF4-VTR-CHAMP · Cloud Paper Portfolio</h1>
+      <div style="color:#94a3b8;font-size:12px;margin-top:4px">Updated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · Market Close: <b>{macro['asof_date']}</b></div>
+    </div>
+    <div><span class="pill" style="background:{rc}22;color:{rc};border:1px solid {rc}">VIX/VIX3M: {macro['vix_ratio']:.4f} · {macro['regime']}</span></div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">Paper Equity</div><div class="val" style="color:{'#22c55e' if tot_ret>=0 else '#ef4444'}">${st['equity']:,.2f}</div><div style="color:#94a3b8;font-size:11px">{tot_ret:+.2f}% since $1,000</div></div>
+    <div class="kpi"><div class="lbl">Drawdown</div><div class="val" style="color:{'#ef4444' if dd<-10 else '#e2e8f0'}">{dd:.2f}%</div><div style="color:#94a3b8;font-size:11px">Peak ${st['peak_equity']:,.2f}</div></div>
+    <div class="kpi"><div class="lbl">Closed Trades</div><div class="val">{st['total_trades']}</div><div style="color:#94a3b8;font-size:11px">WR {wr:.1f}% · Realized ${st['realized_pnl']:+,.2f}</div></div>
+    <div class="kpi"><div class="lbl">VIX / VIX3M</div><div class="val" style="color:{rc}">{macro['vix_ratio']:.4f}</div><div style="color:#94a3b8;font-size:11px">VIX {macro['vix']:.2f} / 3M {macro['vix3m']:.2f}</div></div>
+    <div class="kpi"><div class="lbl">TLT 20d Gate</div><div class="val">{macro['tlt_20d']*100:+.2f}%</div><div style="color:#94a3b8;font-size:11px">NSX short gate &lt; -2.0%</div></div>
+  </div>
+  <div class="card"><h2>Live Open Positions (1.00x Kelly Champion)</h2>
+    <table><thead><tr><th>Asset</th><th>Side</th><th>Entry</th><th>Entry Px</th><th>Last Px</th><th>3xADR Stop</th><th>Notional (Lev)</th><th>uPnL</th><th>Reason</th></tr></thead>
+    <tbody>{pos_rows}</tbody></table>
+  </div>
+  <div class="card"><h2>Paper Equity Curve</h2>{svg_eq}</div>
+  <div class="card"><h2>Closed Trade Log (Latest 30)</h2>
+    <table><thead><tr><th>ID</th><th>Asset</th><th>Side</th><th>Dates</th><th>Entry → Exit</th><th>Net P&amp;L (ROI)</th><th>Exit Reason</th></tr></thead>
+    <tbody>{tr_rows}</tbody></table>
+  </div>
+</div></body></html>"""
+    for path in (DASH_HTML, INDEX_HTML):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(html)
+
+
+def run_paper_step(use_alpaca: bool = False):
+    print("Fetching live Yahoo Finance daily feeds (^VIX, ^VIX3M, SPY, QQQ, GLD, SLV, TLT)...")
+    feeds = {k: fetch_yahoo_daily(sym, "2y") for k, sym in YAHOO_SYMBOLS.items()}
+    common_idx = feeds["SPY"].index
+    for k in ("QQQ", "GLD", "SLV", "TLT", "VIX", "VIX3M"):
+        common_idx = common_idx.intersection(feeds[k].index)
+    common_idx = common_idx.sort_values()
+
+    aligned = {k: feeds[k].reindex(common_idx).ffill() for k in feeds}
+    vix_s = aligned["VIX"]["c"]
+    vix3m_s = aligned["VIX3M"]["c"]
+    vix20_s = vix_s.rolling(20, min_periods=20).mean()
+    tlt20_s = aligned["TLT"]["c"] / aligned["TLT"]["c"].shift(20) - 1.0
+
+    st = load_state()
+    last_dt = pd.Timestamp(st["last_date"]) if st["last_date"] else None
+    if last_dt is None:
+        todo_positions = [len(common_idx) - 1]
+    else:
+        todo_positions = [i for i, d in enumerate(common_idx) if d > last_dt]
+
+    all_events = []
+    macro = {}
+
+    for idx_i in todo_positions:
+        asof_dt = common_idx[idx_i]
+        asof_str = asof_dt.strftime("%Y-%m-%d")
+        prev_dt = pd.Timestamp(st["last_date"]) if st["last_date"] else asof_dt
+        days_elapsed = max(0, (asof_dt - prev_dt).days)
+        is_latest_day = (idx_i == todo_positions[-1])
+
+        vr = float(vix_s.iloc[idx_i] / vix3m_s.iloc[idx_i])
+        vix_val = float(vix_s.iloc[idx_i])
+        vix3m_val = float(vix3m_s.iloc[idx_i])
+        v20_val = float(vix20_s.iloc[idx_i])
+        tlt_20d = float(tlt20_s.iloc[idx_i])
+        qqq_c = aligned["QQQ"]["c"]
+        nsx20 = float(qqq_c.iloc[idx_i] / qqq_c.iloc[idx_i - 20] - 1.0)
+        regime = "DEEP_CONTANGO" if vr < 0.90 else ("HEDGE_STRESS" if vr < 1.00 else "PANIC_BACKWARDATION")
+        macro = {"asof_date": asof_str, "vix": vix_val, "vix3m": vix3m_val, "vix_ratio": vr, "tlt_20d": tlt_20d, "regime": regime}
+
+        # 1. Check intrabar stop & roll drag on current day's H/L
+        for asset in list(st["positions"].keys()):
+            pos = st["positions"][asset]
+            bar = aligned[pos["proxy"]].iloc[idx_i]
+            stopped = (pos["side"] > 0 and float(bar["l"]) <= pos["stop_px"]) or (pos["side"] < 0 and float(bar["h"]) >= pos["stop_px"])
+            if stopped:
+                exit_px = pos["stop_px"]
+                gross = pos["side"] * pos["qty"] * (exit_px - pos["entry_px"])
+                fees = pos["notional"] * (ONE_WAY_COST + STOP_SLIP)
+                roll = pos.get("roll_accrued", 0.0) + pos["notional"] * ANN_ROLL * (max(1, days_elapsed) / 365.0)
+                net = gross - fees - roll - pos["entry_fee"]
+                st["cash"] += gross - fees - (roll - pos.get("roll_accrued", 0.0))
+                st["realized_pnl"] += net
+                st["total_fees"] += fees + (roll - pos.get("roll_accrued", 0.0))
+                st["total_trades"] += 1
+                if net > 0:
+                    st["wins"] += 1
+                append_trade_csv({
+                    "trade_id": st["total_trades"], "asset": asset, "proxy": pos["proxy"],
+                    "side": "LONG" if pos["side"] > 0 else "SHORT",
+                    "entry_date": pos["entry_date"], "exit_date": asof_str,
+                    "entry_px": round(pos["entry_px"], 4), "exit_px": round(exit_px, 4),
+                    "qty": round(pos["qty"], 6), "notional": round(pos["notional"], 2),
+                    "gross_pnl": round(gross, 2), "fees": round(fees + pos["entry_fee"], 2),
+                    "roll": round(roll, 2), "net_pnl": round(net, 2),
+                    "roi_pct": round((net / pos["notional"]) * 100.0, 2), "exit_reason": "3xADR_stop",
+                })
+                del st["positions"][asset]
+                all_events.append(f"[{asof_str}] STOP-OUT {asset} @ ${exit_px:.2f} (Net ${net:+.2f})")
+                if use_alpaca and is_latest_day:
+                    sync_alpaca_paper(asset, 0, 0.0, exit_px)
+            elif days_elapsed > 0:
+                roll_step = pos["notional"] * ANN_ROLL * (days_elapsed / 365.0)
+                st["cash"] -= roll_step
+                pos["roll_accrued"] = pos.get("roll_accrued", 0.0) + roll_step
+                st["total_fees"] += roll_step
+
+        # Mark-to-market before signals
+        upnl_pre = 0.0
+        for asset, pos in st["positions"].items():
+            px = float(aligned[pos["proxy"]]["c"].iloc[idx_i])
+            pos["last_px"] = px
+            pos["last_upnl"] = pos["side"] * pos["qty"] * (px - pos["entry_px"])
+            upnl_pre += pos["last_upnl"]
+        st["equity"] = st["cash"] + upnl_pre
+        st["peak_equity"] = max(st["peak_equity"], st["equity"])
+        dd_mult = 0.55 if (st["equity"] / st["peak_equity"] - 1.0) <= -0.20 else 1.00
+
+        # 2. Evaluate signals & execute
+        cur_gross_lev = sum(p["lev"] for p in st["positions"].values())
+        for asset, proxy in ASSET_TO_PROXY.items():
+            df = aligned[proxy].iloc[: idx_i + 1]
+            c = df["c"]
+            px = float(c.iloc[-1])
+            adr = float(np.clip(((df["h"] - df["l"]) / c).rolling(5, min_periods=5).mean().iloc[-1], 0.005, 0.12))
+            m5 = float(c.iloc[-1] / c.iloc[-6] - 1.0)
+            m20 = float(c.iloc[-1] / c.iloc[-21] - 1.0)
+            gt50 = bool(c.iloc[-1] > c.rolling(50, min_periods=50).mean().iloc[-1])
+            gt200 = bool(c.iloc[-1] > c.rolling(200, min_periods=100).mean().iloc[-1])
+            st_dist = 3.0 * adr
+
+            des = 0
+            rp = 0.055
+            reason = "Neutral / Flat"
+            if asset in ("SPX", "NSX"):
+                if vr < 0.90:
+                    des = 1; reason = "Contango Equity Drift"
+                elif vr < 1.00:
+                    if (not gt200) and (vix_val > v20_val):
+                        if asset == "SPX":
+                            des = -1; reason = "Stress Bear Short (<200d & VIX>20MA)"
+                        elif tlt_20d < -0.02:
+                            des = -1; reason = "Stress Rate-Shock NSX Short"
+                    elif gt200 and (m5 < -0.020):
+                        des = 1; rp = 0.065; reason = "Stress Bull Pullback Flush"
+                else:
+                    if m5 < -0.020:
+                        des = 1; rp = 0.060; reason = "Panic Capitulation Spring"
+                    elif (not gt200) and (asset == "SPX" or tlt_20d < -0.02):
+                        des = -1; reason = "Panic Bear Short"
+            else:
+                if vr < 0.90:
+                    if (not gt50) and (m20 < nsx20):
+                        des = -1; reason = "Contango Lagging Metal Short"
+                    elif asset == "GOLD" and (m5 > 0.025) and (m20 < nsx20):
+                        des = -1; rp = 0.050; reason = "Contango GOLD Blow-Off Short"
+                    elif gt50 and (m20 > nsx20) and (m20 > 0.03):
+                        des = 1; reason = "Contango Secular Leader Long"
+                elif vr < 1.00:
+                    des = 1; rp = 0.065; reason = "Hedge-Stress Zero-Lag Metal Surge"
+                else:
+                    des = -1 if asset == "SILVER" else 1
+                    reason = "Panic Dash-for-Cash SILVER Short" if asset == "SILVER" else "Panic Safe-Haven GOLD Long"
+
+            prev_s = st["cur_state"].get(asset, 0)
+            if asset in st["positions"] and (des == 0 or des != prev_s):
+                pos = st["positions"][asset]
+                gross = pos["side"] * pos["qty"] * (px - pos["entry_px"])
+                exit_fee = pos["notional"] * ONE_WAY_COST
+                roll = pos.get("roll_accrued", 0.0)
+                net = gross - exit_fee - roll - pos["entry_fee"]
+                st["cash"] += gross - exit_fee
+                st["realized_pnl"] += net
+                st["total_fees"] += exit_fee
+                st["total_trades"] += 1
+                if net > 0:
+                    st["wins"] += 1
+                append_trade_csv({
+                    "trade_id": st["total_trades"], "asset": asset, "proxy": pos["proxy"],
+                    "side": "LONG" if pos["side"] > 0 else "SHORT",
+                    "entry_date": pos["entry_date"], "exit_date": asof_str,
+                    "entry_px": round(pos["entry_px"], 4), "exit_px": round(px, 4),
+                    "qty": round(pos["qty"], 6), "notional": round(pos["notional"], 2),
+                    "gross_pnl": round(gross, 2), "fees": round(exit_fee + pos["entry_fee"], 2),
+                    "roll": round(roll, 2), "net_pnl": round(net, 2),
+                    "roi_pct": round((net / pos["notional"]) * 100.0, 2), "exit_reason": "regime_exit",
+                })
+                cur_gross_lev -= pos["lev"]
+                del st["positions"][asset]
+                all_events.append(f"[{asof_str}] EXIT {asset} @ ${px:.2f} (Net ${net:+.2f})")
+                if use_alpaca and is_latest_day and des == 0:
+                    sync_alpaca_paper(asset, 0, 0.0, px)
+
+            if des != 0 and des != prev_s:
+                lev = min(min(rp / st_dist, 4.0) * dd_mult, max(0.0, 8.0 - cur_gross_lev))
+                notional = max(0.0, st["equity"]) * lev
+                if notional >= MIN_NOTIONAL[asset]:
+                    entry_fee = notional * ONE_WAY_COST
+                    st["cash"] -= entry_fee
+                    st["total_fees"] += entry_fee
+                    qty = notional / px
+                    stop_px = px * (1.0 - st_dist) if des > 0 else px * (1.0 + st_dist)
+                    st["positions"][asset] = {
+                        "proxy": proxy, "side": des, "entry_date": asof_str,
+                        "entry_px": px, "last_px": px, "last_upnl": 0.0,
+                        "stop_px": stop_px, "qty": qty, "notional": notional, "lev": lev,
+                        "entry_fee": entry_fee, "roll_accrued": 0.0, "reason": reason,
+                    }
+                    cur_gross_lev += lev
+                    all_events.append(f"[{asof_str}] OPEN {'LONG' if des>0 else 'SHORT'} {asset} ({proxy}) @ ${px:.2f} | ${notional:,.2f} ({lev:.2f}x)")
+                    if use_alpaca and is_latest_day:
+                        all_events.append("  -> " + sync_alpaca_paper(asset, des, notional, px))
+
+            st["cur_state"][asset] = des
+
+        upnl_tot = sum(p.get("last_upnl", 0.0) for p in st["positions"].values())
+        st["equity"] = st["cash"] + upnl_tot
+        st["peak_equity"] = max(st["peak_equity"], st["equity"])
+        st["last_date"] = asof_str
+        append_equity_csv({
+            "date": asof_str, "equity": round(st["equity"], 2), "cash": round(st["cash"], 2),
+            "upnl": round(upnl_tot, 2), "drawdown_pct": round((st["equity"] / st["peak_equity"] - 1.0) * 100.0, 2),
+            "gross_lev": round(sum(p["lev"] for p in st["positions"].values()), 3),
+            "vix": round(vix_val, 2), "vix3m": round(vix3m_val, 2), "vix_ratio": round(vr, 4), "regime": regime,
+        })
+
+    if not todo_positions:
+        idx_i = len(common_idx) - 1
+        vr = float(vix_s.iloc[idx_i] / vix3m_s.iloc[idx_i])
+        regime = "DEEP_CONTANGO" if vr < 0.90 else ("HEDGE_STRESS" if vr < 1.00 else "PANIC_BACKWARDATION")
+        macro = {"asof_date": common_idx[idx_i].strftime("%Y-%m-%d"), "vix": float(vix_s.iloc[idx_i]), "vix3m": float(vix3m_s.iloc[idx_i]), "vix_ratio": vr, "tlt_20d": float(tlt20_s.iloc[idx_i]), "regime": regime}
+        print(f"[UP TO DATE] Already processed {macro['asof_date']}. Refreshed index.html & dashboard.")
+    else:
+        if all_events:
+            st["history_events"] = (st.get("history_events", []) + all_events)[-100:]
+            send_discord_alert(f"**TF4-VTR-CHAMP Paper Update ({macro['asof_date']})**\nEq: `${st['equity']:,.2f}` | VIX/3M: `{macro['vix_ratio']:.4f}` ({macro['regime']})\n" + "\n".join(all_events))
+        save_state(st)
+
+    build_dashboard(st, macro)
+    print(f"Done! As-Of {macro['asof_date']} | Equity ${st['equity']:,.2f} | VIX/3M {macro['vix_ratio']:.4f} ({macro['regime']})")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--alpaca", action="store_true", help="Mirror orders to free Alpaca Paper Trading API")
+    args = ap.parse_args()
+    run_paper_step(use_alpaca=args.alpaca)

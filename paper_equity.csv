@@ -1,0 +1,2 @@
+date,equity,cash,upnl,drawdown_pct,gross_lev,vix,vix3m,vix_ratio,regime
+2026-11-30,999.6,999.6,0.0,-0.04,1.618,22.95,23.38,0.9816,HEDGE_STRESS

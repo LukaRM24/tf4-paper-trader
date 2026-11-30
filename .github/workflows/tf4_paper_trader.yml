@@ -1,0 +1,45 @@
+name: TF4-VTR-CHAMP Cloud Paper Trader
+
+on:
+  schedule:
+    # Mon-Fri 21:30 UTC (16:30 EST / 17:30 EDT — right after NY & CBOE VIX close!)
+    - cron: '30 21 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  paper-trade:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install numpy & pandas
+        run: pip install numpy pandas
+
+      - name: Run TF4-VTR-CHAMP Paper Trader
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -n "$ALPACA_API_KEY" ]; then
+            python paper_trader.py --alpaca
+          else
+            python paper_trader.py
+          fi
+
+      - name: Commit updated paper ledger & live web dashboard
+        run: |
+          git config user.name "TF4-Paper-Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add paper_state.json paper_trades.csv paper_equity.csv paper_dashboard.html index.html || true
+          git diff --staged --quiet || git commit -m "Daily TF4 paper update $(date -u +%Y-%m-%d)"
+          git push
