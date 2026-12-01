@@ -248,27 +248,172 @@ def append_intraday_csv(ts_trt: str, equity: float, vix_ratio: float):
     df[cols].to_csv(INTRADAY_CSV, index=False)
 
 
-def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
+def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i: int) -> dict:
+    """Compute exact live condition checklist & plain-English justification for all 4 sleeves."""
+    vr = float(vix_s.iloc[last_i] / vix3m_s.iloc[last_i])
+    vix_val = float(vix_s.iloc[last_i])
+    v20_val = float(vix20_s.iloc[last_i])
+    tlt_20d = float(tlt20_s.iloc[last_i])
+    qqq_c = aligned["QQQ"]["c"]
+    nsx20 = float(qqq_c.iloc[last_i] / qqq_c.iloc[last_i - 20] - 1.0)
+
+    out = {}
+    for asset, proxy in ASSET_TO_PROXY.items():
+        c = aligned[proxy]["c"].iloc[: last_i + 1]
+        px = float(c.iloc[-1])
+        s50 = float(c.rolling(50, min_periods=50).mean().iloc[-1])
+        s200 = float(c.rolling(200, min_periods=100).mean().iloc[-1])
+        m5 = float(c.iloc[-1] / c.iloc[-6] - 1.0)
+        m20 = float(c.iloc[-1] / c.iloc[-21] - 1.0)
+        gt50 = px > s50
+        gt200 = px > s200
+
+        if asset in ("SPX", "NSX"):
+            if vr < 0.90:
+                sig = "LONG"
+                just = f"Deep Contango (VIX/3M {vr:.3f} < 0.90): positive-gamma equity drift."
+                nxt = "Exits to FLAT if VIX/3M rises >= 0.90."
+            elif vr < 1.00:
+                if (not gt200) and (vix_val > v20_val):
+                    if asset == "SPX" or tlt_20d < -0.02:
+                        sig = "SHORT"
+                        just = f"Hedge-Stress Bear: below 200d SMA (${s200:.1f}) & VIX ({vix_val:.1f}) > 20MA ({v20_val:.1f})."
+                        nxt = "Exits if VIX drops < 20MA, price reclaims 200d SMA, or VIX/3M < 0.90."
+                    else:
+                        sig = "FLAT"
+                        just = f"Below 200d SMA & rising VIX, but NSX short requires TLT 20d < -2.0% (now {tlt_20d*100:+.2f}%)."
+                        nxt = "Shorts if TLT 20d drops < -2.0%; Longs if VIX/3M < 0.90."
+                elif gt200 and m5 < -0.02:
+                    sig = "LONG"
+                    just = f"Hedge-Stress Bull Pullback Flush: above 200d SMA & 5d drop {m5*100:+.2f}% < -2.0%."
+                    nxt = "Exits when 5d flush recovers (>= -2.0%) or VIX/3M shifts."
+                else:
+                    sig = "FLAT"
+                    parts = []
+                    if gt200:
+                        parts.append(f"above 200d SMA (${s200:.1f} → no Bear Short)")
+                    else:
+                        parts.append(f"below 200d SMA (${s200:.1f}), but VIX ({vix_val:.1f}) < 20MA ({v20_val:.1f}) so fear is cooling (no Short)")
+                    parts.append(f"5d ret is {m5*100:+.2f}% (needs < -2.0% for flush Long)")
+                    just = f"Hedge-Stress ({vr:.3f}): equity capital rotated to Metals. " + "; ".join(parts) + "."
+                    nxt = "Goes LONG if VIX/3M < 0.90 (or 5d < -2.0% > 200d); goes SHORT if < 200d & VIX > 20MA."
+            else:
+                if m5 < -0.02:
+                    sig = "LONG"
+                    just = f"Panic Backwardation ({vr:.3f} >= 1.00) Capitulation Spring: 5d ret {m5*100:+.2f}% < -2.0%."
+                    nxt = "Exits when 5d flush recovers or 3xADR stop hits."
+                elif (not gt200) and (asset == "SPX" or tlt_20d < -0.02):
+                    sig = "SHORT"
+                    just = f"Panic Structural Bear: below 200d SMA (${s200:.1f}) without -2% oversold flush."
+                    nxt = "Exits if VIX/3M < 1.00 & VIX < 20MA, or flips Long on -2% flush."
+                else:
+                    sig = "FLAT"
+                    just = f"Panic ({vr:.3f}) waiting: above 200d SMA & 5d ret {m5*100:+.2f}% (not < -2.0%)."
+                    nxt = "Longs on 5d < -2.0% flush; Shorts if breaks < 200d SMA."
+        else:
+            if vr < 0.90:
+                if (not gt50) and (m20 < nsx20):
+                    sig = "SHORT"
+                    just = f"Deep Contango ({vr:.3f} < 0.90): lagging metal (< 50d SMA ${s50:.1f} & 20d {m20*100:+.1f}% < NSX {nsx20*100:+.1f}%)."
+                    nxt = "Exits/Flips LONG immediately if VIX/3M >= 0.90."
+                elif asset == "GOLD" and m5 > 0.025 and m20 < nsx20:
+                    sig = "SHORT"
+                    just = f"Deep Contango GOLD Complacent Blow-Off: 5d spike {m5*100:+.2f}% > +2.5% while trailing NSX."
+                    nxt = "Exits when 5d spike fades or VIX/3M >= 0.90."
+                elif gt50 and m20 > nsx20 and m20 > 0.03:
+                    sig = "LONG"
+                    just = f"Deep Contango Secular Metal Leader: > 50d SMA & 20d {m20*100:+.1f}% beating NSX."
+                    nxt = "Exits if drops < 50d SMA or trails NSX."
+                else:
+                    sig = "FLAT"
+                    just = f"Deep Contango ({vr:.3f}) neutral: neither lagging short nor >+3% secular leader."
+                    nxt = "Flips LONG immediately if VIX/3M >= 0.90."
+            elif vr < 1.00:
+                sig = "LONG"
+                just = f"Hedge-Stress ({vr:.3f} in 0.90–1.00): Zero-Lag institutional bullion hedging surge (6.5% risk budget)."
+                nxt = "Takes profit / exits immediately if VIX/3M closes < 0.90 (or SILVER flips SHORT if VIX/3M >= 1.00)."
+            else:
+                if asset == "SILVER":
+                    sig = "SHORT"
+                    just = f"Panic Backwardation ({vr:.3f} >= 1.00): Dash-for-cash industrial SILVER liquidation."
+                    nxt = "Covers & flips LONG when VIX/3M cools below 1.00."
+                else:
+                    sig = "LONG"
+                    just = f"Panic Backwardation ({vr:.3f} >= 1.00): Safe-haven GOLD bid."
+                    nxt = "Holds through Stress & Panic; takes profit when VIX/3M drops < 0.90."
+
+        out[asset] = {
+            "proxy": proxy, "live_sig": sig, "justification": just, "next_trigger": nxt,
+            "metrics": f"Px ${px:.2f} · 5d {m5*100:+.2f}% · 20d {m20*100:+.2f}% · {'>' if gt50 else '<'}50d (${s50:.1f}) · {'>' if gt200 else '<'}200d (${s200:.1f})",
+        }
+    return out
+
+
+def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_diag: dict = None):
     eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
     intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
     tr_df = pd.read_csv(TRADES_CSV) if os.path.exists(TRADES_CSV) else pd.DataFrame()
+    live_diag = live_diag or {}
+
+    deployed_notional = sum(float(p["notional"]) for p in st["positions"].values())
+    gross_lev_now = sum(float(p["lev"]) for p in st["positions"].values())
+    max_buying_power_1k = max(0.0, st["equity"] * 8.0)
+    free_margin_1k = max(0.0, max_buying_power_1k - deployed_notional)
+    idle_cash_1k = max(0.0, st["cash"] - deployed_notional * 0.125)  # 12.5% initial margin (8x futures cap)
 
     pos_rows = ""
+    risk_rows = ""
     for a in ("SPX", "NSX", "GOLD", "SILVER"):
         p = st["positions"].get(a)
+        d = live_diag.get(a, {})
         if p:
             col = "#22c55e" if p["side"] > 0 else "#ef4444"
             s_lbl = "LONG" if p["side"] > 0 else "SHORT"
             upnl = p.get("last_upnl", 0.0)
             u_col = "#22c55e" if upnl >= 0 else "#ef4444"
+            sl_usd_1k = abs(p["entry_px"] - p["stop_px"]) * p["qty"]
+            sl_pct = abs(p["entry_px"] - p["stop_px"]) / p["entry_px"] * 100.0
+            tp1r_1k = sl_usd_1k
+            tp2r_1k = sl_usd_1k * 2.0
             pos_rows += (
                 f"<tr><td><b>{a}</b> ({p['proxy']})</td><td style='color:{col};font-weight:700'>{s_lbl}</td>"
                 f"<td>{p['entry_date']}</td><td>${p['entry_px']:.2f}</td><td>${p.get('last_px', p['entry_px']):.2f}</td>"
                 f"<td style='color:#f59e0b'>${p['stop_px']:.2f}</td><td>${p['notional']:,.2f} ({p['lev']:.2f}x)</td>"
                 f"<td style='color:{u_col};font-weight:700'>${upnl:+,.2f}</td><td style='color:#94a3b8'>{p['reason']}</td></tr>"
             )
+            risk_rows += (
+                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td style='color:{col};font-weight:700'>{s_lbl}</td>"
+                f"<td>${p['entry_px']:.2f} → <b>${p.get('last_px', p['entry_px']):.2f}</b></td>"
+                f"<td style='color:#ef4444'><b>-${sl_usd_1k:,.2f}</b> <span style='color:#94a3b8'>(Stop ${p['stop_px']:.2f}, -{sl_pct:.1f}%)</span><br><span style='font-size:11px;color:#64748b'>Alpaca $10k scale: -${sl_usd_1k*10:,.0f}</span></td>"
+                f"<td style='color:#22c55e'><b>Uncapped Regime TP</b> <span style='color:#94a3b8'>(Live: ${upnl:+,.2f})</span><br><span style='font-size:11px;color:#94a3b8'>+1R = +${tp1r_1k:,.2f} · +2R = +${tp2r_1k:,.2f} ($10k: +${tp1r_1k*10:,.0f} / +${tp2r_1k*10:,.0f})</span></td>"
+                f"<td style='color:#cbd5e1;font-size:12px'>{d.get('next_trigger', 'Exits on VIX/VIX3M regime flip')}</td></tr>"
+            )
         else:
-            pos_rows += f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td style='color:#64748b'>FLAT</td><td>—</td><td>—</td><td>—</td><td>—</td><td>$0.00</td><td>$0.00</td><td style='color:#64748b'>Waiting for regime signal</td></tr>"
+            pos_rows += f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td style='color:#64748b'>FLAT</td><td>—</td><td>—</td><td>—</td><td>—</td><td>$0.00</td><td>$0.00</td><td style='color:#64748b'>{d.get('justification', 'Waiting for regime signal')[:85]}</td></tr>"
+            risk_rows += f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td style='color:#64748b'>FLAT</td><td>—</td><td style='color:#64748b'>$0.00 risk</td><td style='color:#64748b'>$0.00</td><td style='color:#94a3b8;font-size:12px'>{d.get('next_trigger', '—')}</td></tr>"
+
+    sig_rows = ""
+    for a in ("SPX", "NSX", "GOLD", "SILVER"):
+        d = live_diag.get(a, {})
+        cur_p = st["positions"].get(a)
+        active_lbl = ("LONG" if cur_p["side"] > 0 else "SHORT") if cur_p else "FLAT"
+        ac_col = "#22c55e" if active_lbl == "LONG" else ("#ef4444" if active_lbl == "SHORT" else "#94a3b8")
+        lv_sig = d.get("live_sig", active_lbl)
+        lv_col = "#22c55e" if lv_sig == "LONG" else ("#ef4444" if lv_sig == "SHORT" else "#94a3b8")
+        sig_rows += (
+            f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td>"
+            f"<td style='color:{ac_col};font-weight:700'>{active_lbl}</td>"
+            f"<td style='color:{lv_col};font-weight:700'>{lv_sig}</td>"
+            f"<td style='color:#e2e8f0;font-size:12px'>{d.get('justification', '—')}<div style='color:#64748b;font-size:11px;margin-top:3px'>{d.get('metrics', '')}</div></td>"
+            f"<td style='color:#94a3b8;font-size:12px'>{d.get('next_trigger', '—')}</td></tr>"
+        )
+
+    ev_html = ""
+    evs = st.get("history_events", [])
+    if evs:
+        ev_html = "".join(f"<li style='margin:4px 0;color:#cbd5e1;font-family:monospace;font-size:12px'>{e}</li>" for e in evs[-10:][::-1])
+    else:
+        ev_html = "<li style='color:#64748b'>No signal transitions logged yet.</li>"
 
     tr_rows = ""
     if len(tr_df) > 0:
@@ -364,6 +509,10 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
   th,td{{padding:9px 10px;text-align:left;border-bottom:1px solid #334155}}
   th{{color:#94a3b8;font-size:11px;text-transform:uppercase;background:#0f172a}}
   .pill{{display:inline-block;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700}}
+  .tabs{{display:flex;gap:8px;margin-bottom:16px;border-bottom:1px solid #334155;padding-bottom:8px;flex-wrap:wrap}}
+  .tbtn{{background:#1e293b;color:#94a3b8;border:1px solid #334155;padding:7px 14px;border-radius:6px;cursor:pointer;font-weight:600;font-size:12px}}
+  .tbtn.active{{background:#2563eb;color:#fff;border-color:#2563eb}}
+  .tabpane{{display:none}} .tabpane.active{{display:block}}
 </style></head><body><div class="wrap">
   <div class="hdr">
     <div>
@@ -377,25 +526,53 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
     </div>
     <div><span class="pill" style="background:{rc}22;color:{rc};border:1px solid {rc}">LIVE VIX/VIX3M: {macro['vix_ratio']:.4f} · {macro['regime']}</span></div>
   </div>
-  {alp_box}
-  <div class="kpis">
-    <div class="kpi"><div class="lbl">$1k Ledger Equity</div><div class="val" style="color:{'#22c55e' if tot_ret>=0 else '#ef4444'}">${st['equity']:,.2f}</div><div style="color:#94a3b8;font-size:11px">{tot_ret:+.2f}% since $1,000</div></div>
-    <div class="kpi"><div class="lbl">Drawdown</div><div class="val" style="color:{'#ef4444' if dd<-10 else '#e2e8f0'}">{dd:.2f}%</div><div style="color:#94a3b8;font-size:11px">Peak ${st['peak_equity']:,.2f}</div></div>
-    <div class="kpi"><div class="lbl">Closed Trades</div><div class="val">{st['total_trades']}</div><div style="color:#94a3b8;font-size:11px">WR {wr:.1f}% · Realized ${st['realized_pnl']:+,.2f}</div></div>
-    <div class="kpi"><div class="lbl">Live VIX / VIX3M</div><div class="val" style="color:{rc}">{macro['vix_ratio']:.4f}</div><div style="color:#94a3b8;font-size:11px">VIX {macro['vix']:.2f} / 3M {macro['vix3m']:.2f}</div></div>
-    <div class="kpi"><div class="lbl">TLT 20d Gate</div><div class="val">{macro['tlt_20d']*100:+.2f}%</div><div style="color:#94a3b8;font-size:11px">NSX short gate &lt; -2.0%</div></div>
+  <div class="tabs">
+    <button class="tbtn active" onclick="openTab('tabOverview',this)">Portfolio Overview</button>
+    <button class="tbtn" onclick="openTab('tabSignals',this)">Signals, Justification &amp; TP/SL ($)</button>
   </div>
-  <div class="card"><h2>Live Open Positions (1.00x Kelly Champion)</h2>
-    <table><thead><tr><th>Asset</th><th>Side</th><th>Entry</th><th>Entry Px</th><th>Live Px</th><th>3xADR Stop</th><th>Notional (Lev)</th><th>Live uPnL</th><th>Reason</th></tr></thead>
-    <tbody>{pos_rows}</tbody></table>
+
+  <div id="tabOverview" class="tabpane active">
+    {alp_box}
+    <div class="kpis">
+      <div class="kpi"><div class="lbl">$1k Ledger Equity</div><div class="val" style="color:{'#22c55e' if tot_ret>=0 else '#ef4444'}">${st['equity']:,.2f}</div><div style="color:#94a3b8;font-size:11px">{tot_ret:+.2f}% since $1,000</div></div>
+      <div class="kpi"><div class="lbl">Idle Cash &amp; Margin Free</div><div class="val" style="color:#38bdf8">${idle_cash_1k:,.2f}</div><div style="color:#94a3b8;font-size:11px">Used {gross_lev_now:.2f}x / 8.0x · Free BP ${free_margin_1k:,.0f}</div></div>
+      <div class="kpi"><div class="lbl">Drawdown</div><div class="val" style="color:{'#ef4444' if dd<-10 else '#e2e8f0'}">{dd:.2f}%</div><div style="color:#94a3b8;font-size:11px">Peak ${st['peak_equity']:,.2f}</div></div>
+      <div class="kpi"><div class="lbl">Closed Trades</div><div class="val">{st['total_trades']}</div><div style="color:#94a3b8;font-size:11px">WR {wr:.1f}% · Realized ${st['realized_pnl']:+,.2f}</div></div>
+      <div class="kpi"><div class="lbl">Live VIX / VIX3M</div><div class="val" style="color:{rc}">{macro['vix_ratio']:.4f}</div><div style="color:#94a3b8;font-size:11px">VIX {macro['vix']:.2f} / 3M {macro['vix3m']:.2f}</div></div>
+      <div class="kpi"><div class="lbl">TLT 20d Gate</div><div class="val">{macro['tlt_20d']*100:+.2f}%</div><div style="color:#94a3b8;font-size:11px">NSX short gate &lt; -2.0%</div></div>
+    </div>
+    <div class="card"><h2>Live Open Positions (1.00x Kelly Champion)</h2>
+      <table><thead><tr><th>Asset</th><th>Side</th><th>Entry</th><th>Entry Px</th><th>Live Px</th><th>3xADR Stop</th><th>Notional (Lev)</th><th>Live uPnL</th><th>Reason</th></tr></thead>
+      <tbody>{pos_rows}</tbody></table>
+    </div>
+    <div class="card"><h2>$1,000 Paper Equity Curve</h2>{svg_eq}</div>
+    <div class="card"><h2>Closed Trade Log (Latest 30)</h2>
+      <table><thead><tr><th>ID</th><th>Asset</th><th>Side</th><th>Dates</th><th>Entry → Exit</th><th>Net P&amp;L (ROI)</th><th>Exit Reason</th></tr></thead>
+      <tbody>{tr_rows}</tbody></table>
+    </div>
   </div>
-  <div class="card"><h2>$1,000 Paper Equity Curve</h2>{svg_eq}</div>
-  <div class="card"><h2>Closed Trade Log (Latest 30)</h2>
-    <table><thead><tr><th>ID</th><th>Asset</th><th>Side</th><th>Dates</th><th>Entry → Exit</th><th>Net P&amp;L (ROI)</th><th>Exit Reason</th></tr></thead>
-    <tbody>{tr_rows}</tbody></table>
+
+  <div id="tabSignals" class="tabpane">
+    <div class="card"><h2>1. Last Signal &amp; Live Justification (Why Each Asset Is Long / Short / Flat)</h2>
+      <table><thead><tr><th>Asset</th><th>Active Pos</th><th>Live Close Signal</th><th>Exact Justification &amp; Live Indicators</th><th>Next Flip / Exit Trigger</th></tr></thead>
+      <tbody>{sig_rows}</tbody></table>
+    </div>
+    <div class="card"><h2>2. Current Positions — Exact Stop-Loss ($) &amp; Take-Profit ($)</h2>
+      <table><thead><tr><th>Asset</th><th>Side</th><th>Entry → Live</th><th>Hard Stop-Loss ($ Risk)</th><th>Take-Profit ($ Value / Rule)</th><th>Auto-Exit Rule</th></tr></thead>
+      <tbody>{risk_rows}</tbody></table>
+    </div>
+    <div class="card"><h2>Recent Signal &amp; Execution Log</h2>
+      <ul style="margin:0;padding-left:18px">{ev_html}</ul>
+    </div>
   </div>
 </div>
 <script>
+function openTab(id, btn){{
+  document.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tbtn').forEach(b=>b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+}}
 (function(){{
   const mins = Math.max(0, Math.floor((Date.now() - Date.parse("{iso_utc}")) / 60000));
   const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
@@ -648,7 +825,8 @@ def run_paper_step(use_alpaca: bool = False):
                 alpaca_acct = acct
             print(f"  {msg}")
 
-    build_dashboard(st, macro_live, alpaca_summary=alpaca_acct)
+    live_diag = build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i)
+    build_dashboard(st, macro_live, alpaca_summary=alpaca_acct, live_diag=live_diag)
     mode_tag = "DAILY CLOSE SIGNAL" if todo_positions else "HOURLY LIVE REFRESH"
     print(f"[{mode_tag}] NY={now_ny.strftime('%H:%M')} | Ledger Eq=${st['equity']:,.2f} | Live VIX/3M={vr_live:.4f} ({reg_live})")
 
