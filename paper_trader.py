@@ -27,6 +27,7 @@ PAPER_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(PAPER_DIR, "paper_state.json")
 TRADES_CSV = os.path.join(PAPER_DIR, "paper_trades.csv")
 EQUITY_CSV = os.path.join(PAPER_DIR, "paper_equity.csv")
+INTRADAY_CSV = os.path.join(PAPER_DIR, "paper_intraday.csv")
 DASH_HTML = os.path.join(PAPER_DIR, "paper_dashboard.html")
 INDEX_HTML = os.path.join(PAPER_DIR, "index.html")
 
@@ -233,8 +234,23 @@ def send_discord_alert(msg: str):
         pass
 
 
+def append_intraday_csv(ts_trt: str, equity: float, vix_ratio: float):
+    cols = ["ts_trt", "equity", "vix_ratio"]
+    if os.path.exists(INTRADAY_CSV):
+        df = pd.read_csv(INTRADAY_CSV)
+        df = pd.concat([df, pd.DataFrame([{"ts_trt": ts_trt, "equity": round(equity, 2), "vix_ratio": round(vix_ratio, 4)}])], ignore_index=True)
+        df = df.tail(300)
+    else:
+        df = pd.DataFrame([
+            {"ts_trt": "2026-11-30 19:26 TRT", "equity": 1000.00, "vix_ratio": 0.9816},
+            {"ts_trt": ts_trt, "equity": round(equity, 2), "vix_ratio": round(vix_ratio, 4)},
+        ])
+    df[cols].to_csv(INTRADAY_CSV, index=False)
+
+
 def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
     eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
+    intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
     tr_df = pd.read_csv(TRADES_CSV) if os.path.exists(TRADES_CSV) else pd.DataFrame()
 
     pos_rows = ""
@@ -267,15 +283,42 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
     else:
         tr_rows = "<tr><td colspan='7' style='text-align:center;color:#64748b;padding:18px'>No closed trades yet — live positions & server-side stops are active!</td></tr>"
 
-    svg_eq = "<div style='color:#64748b;font-size:12px;padding:18px;text-align:center'>Equity curve plots automatically starting Day 2!</div>"
-    if len(eq_df) >= 2:
-        vals = eq_df["equity"].to_numpy(dtype=float)
-        mn, mx = min(vals) * 0.99, max(vals) * 1.01
-        if mx <= mn:
-            mx = mn + 10.0
-        W, H = 960, 160
-        pts = " ".join(f"{(i/(len(vals)-1))*(W-20)+10:.1f},{H-15-((v-mn)/(mx-mn))*(H-30):.1f}" for i, v in enumerate(vals))
-        svg_eq = f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto'><polyline fill='none' stroke='#22c55e' stroke-width='2.5' points='{pts}'/></svg>"
+    # Plot daily equity once >= 5 daily closes exist; until then plot live hourly snapshots!
+    plot_src = eq_df if len(eq_df) >= 5 else intra_df
+    plot_lbl = "Daily Close Curve" if len(eq_df) >= 5 else "Live Hourly Snapshots (switches to Daily after Day 5)"
+    svg_eq = "<div style='color:#64748b;font-size:12px;padding:18px;text-align:center'>Collecting first points...</div>"
+    if len(plot_src) >= 2:
+        vals = plot_src["equity"].to_numpy(dtype=float)
+        mn = min(float(np.min(vals)), 1000.0) - 2.0
+        mx = max(float(np.max(vals)), 1000.0) + 2.0
+        if mx - mn < 8.0:
+            mid = 0.5 * (mx + mn)
+            mn, mx = mid - 4.0, mid + 4.0
+        W, H, pL, pR, pT, pB = 960, 175, 58, 16, 16, 22
+        x_of = lambda i: pL + (i / (len(vals) - 1)) * (W - pL - pR)
+        y_of = lambda v: pT + (1.0 - (v - mn) / (mx - mn)) * (H - pT - pB)
+        pts = " ".join(f"{x_of(i):.1f},{y_of(v):.1f}" for i, v in enumerate(vals))
+        y1k = y_of(1000.0)
+        area = f"{x_of(0):.1f},{H-pB} {pts} {x_of(len(vals)-1):.1f},{H-pB}"
+        col_ln = "#22c55e" if vals[-1] >= 1000.0 else "#ef4444"
+        fill_ln = "rgba(34,197,94,0.14)" if vals[-1] >= 1000.0 else "rgba(239,68,68,0.14)"
+        t_col = "date" if "date" in plot_src.columns else "ts_trt"
+        t0_s = str(plot_src[t_col].iloc[0])
+        t1_s = str(plot_src[t_col].iloc[-1])
+        svg_eq = (
+            f"<div style='font-size:11px;color:#64748b;margin-bottom:6px'>{plot_lbl} · {len(vals)} points</div>"
+            f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto'>"
+            f"<line x1='{pL}' y1='{y1k:.1f}' x2='{W-pR}' y2='{y1k:.1f}' stroke='#64748b' stroke-dasharray='4,4' stroke-width='1'/>"
+            f"<text x='{pL-6}' y='{pT+4}' fill='#94a3b8' font-size='10' text-anchor='end'>${mx:,.1f}</text>"
+            f"<text x='{pL-6}' y='{y1k+3:.1f}' fill='#94a3b8' font-size='10' text-anchor='end'>$1,000</text>"
+            f"<text x='{pL-6}' y='{H-pB}' fill='#94a3b8' font-size='10' text-anchor='end'>${mn:,.1f}</text>"
+            f"<text x='{pL}' y='{H-4}' fill='#64748b' font-size='10'>{t0_s}</text>"
+            f"<text x='{W-pR}' y='{H-4}' fill='#64748b' font-size='10' text-anchor='end'>{t1_s}</text>"
+            f"<polygon points='{area}' fill='{fill_ln}'/>"
+            f"<polyline fill='none' stroke='{col_ln}' stroke-width='2.5' points='{pts}'/>"
+            f"<circle cx='{x_of(len(vals)-1):.1f}' cy='{y_of(vals[-1]):.1f}' r='4' fill='{col_ln}'/>"
+            f"</svg>"
+        )
 
     alp_box = ""
     if alpaca_summary and alpaca_summary.get("equity"):
@@ -586,6 +629,7 @@ def run_paper_step(use_alpaca: bool = False):
         st["history_events"] = (st.get("history_events", []) + all_events)[-100:]
         send_discord_alert(f"**TF4-VTR-CHAMP Paper Update ({macro_live['asof_date']})**\nEq: `${st['equity']:,.2f}` | VIX/3M: `{vr_live:.4f}` ({reg_live})\n" + "\n".join(all_events))
     save_state(st)
+    append_intraday_csv(datetime.now(timezone.utc).astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT"), st["equity"], vr_live)
 
     # Reconcile Alpaca Paper positions + live server-side GTC 3xADR stop orders!
     alpaca_acct = None

@@ -48,7 +48,7 @@ jobs:
         run: |
           git config user.name "TF4-Paper-Bot"
           git config user.email "bot@users.noreply.github.com"
-          for f in paper_state.json paper_trades.csv paper_equity.csv paper_dashboard.html index.html; do
+          for f in paper_state.json paper_trades.csv paper_equity.csv paper_intraday.csv paper_dashboard.html index.html; do
             if [ -f "$f" ]; then
               git add "$f"
             fi
