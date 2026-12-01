@@ -359,134 +359,195 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     gross_lev_now = sum(float(p["lev"]) for p in st["positions"].values())
     max_buying_power_1k = max(0.0, st["equity"] * 8.0)
     free_margin_1k = max(0.0, max_buying_power_1k - deployed_notional)
-    idle_cash_1k = max(0.0, st["cash"] - deployed_notional * 0.125)  # 12.5% initial margin (8x futures cap)
+    used_margin_1k = deployed_notional * 0.125
+    idle_cash_1k = max(0.0, st["cash"] - used_margin_1k)
+    margin_lvl_pct = (st["equity"] / used_margin_1k * 100.0) if used_margin_1k > 0.01 else 9999.0
 
-    pos_rows = ""
+    # --- Market Watch Left Sidebar Rows ---
+    mw_rows = ""
+    for a in ("GOLD", "SILVER", "SPX", "NSX"):
+        p = st["positions"].get(a)
+        d = live_diag.get(a, {})
+        px_str = f"{p.get('last_px', p['entry_px']):.2f}" if p else (d.get("metrics", "").split("·")[0].replace("Px ", "").strip() or "—")
+        if p:
+            badge = "<span class='tag-buy'>BUY</span>" if p["side"] > 0 else "<span class='tag-sell'>SELL</span>"
+        else:
+            badge = "<span class='tag-flat'>FLAT</span>"
+        m5_s = "—"
+        for part in d.get("metrics", "").split("·"):
+            if "5d " in part:
+                m5_s = part.replace("5d ", "").strip()
+        m5_col = "#008000" if m5_s.startswith("+") else ("#c00000" if m5_s.startswith("-") else "#555")
+        mw_rows += (
+            f"<tr><td><b>{a}</b> <span class='muted'>({ASSET_TO_PROXY[a]})</span></td>"
+            f"<td class='num'><b>{px_str}</b></td><td class='num' style='color:{m5_col}'>{m5_s}</td><td>{badge}</td></tr>"
+        )
+
+    # --- MT5 Trade Tab (Open Positions) & Signals/TP/SL Tab ---
+    trade_rows = ""
     risk_rows = ""
-    for a in ("SPX", "NSX", "GOLD", "SILVER"):
+    total_upnl = 0.0
+    total_sl_risk = 0.0
+    tkt = 1001
+    for a in ("GOLD", "SILVER", "SPX", "NSX"):
         p = st["positions"].get(a)
         d = live_diag.get(a, {})
         if p:
-            col = "#22c55e" if p["side"] > 0 else "#ef4444"
-            s_lbl = "LONG" if p["side"] > 0 else "SHORT"
-            upnl = p.get("last_upnl", 0.0)
-            u_col = "#22c55e" if upnl >= 0 else "#ef4444"
+            s_lbl = "buy" if p["side"] > 0 else "sell"
+            s_cls = "tag-buy" if p["side"] > 0 else "tag-sell"
+            upnl = float(p.get("last_upnl", 0.0))
+            total_upnl += upnl
+            u_col = "#008000" if upnl >= 0 else "#c00000"
             sl_usd_1k = abs(p["entry_px"] - p["stop_px"]) * p["qty"]
+            total_sl_risk += sl_usd_1k
             sl_pct = abs(p["entry_px"] - p["stop_px"]) / p["entry_px"] * 100.0
-            tp1r_1k = sl_usd_1k
-            tp2r_1k = sl_usd_1k * 2.0
-            pos_rows += (
-                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td style='color:{col};font-weight:700'>{s_lbl}</td>"
-                f"<td>{p['entry_date']}</td><td>${p['entry_px']:.2f}</td><td>${p.get('last_px', p['entry_px']):.2f}</td>"
-                f"<td style='color:#f59e0b'>${p['stop_px']:.2f}</td><td>${p['notional']:,.2f} ({p['lev']:.2f}x)</td>"
-                f"<td style='color:{u_col};font-weight:700'>${upnl:+,.2f}</td><td style='color:#94a3b8'>{p['reason']}</td></tr>"
+            roll_p = float(p.get("roll_accrued", 0.0))
+            trade_rows += (
+                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td class='num'>{tkt}</td><td>{p['entry_date']}</td>"
+                f"<td><span class='{s_cls}'>{s_lbl}</span></td><td class='num'>{p['lev']:.2f}x (${p['notional']:,.0f})</td>"
+                f"<td class='num'>{p['entry_px']:.2f}</td><td class='num' style='color:#b45309'><b>{p['stop_px']:.2f}</b></td>"
+                f"<td class='num' style='color:#0f766e'>Regime TP</td><td class='num'><b>{p.get('last_px', p['entry_px']):.2f}</b></td>"
+                f"<td class='num'>-${roll_p:.2f}</td><td class='num' style='color:{u_col};font-weight:700'>{upnl:+,.2f}</td></tr>"
             )
             risk_rows += (
-                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td style='color:{col};font-weight:700'>{s_lbl}</td>"
-                f"<td>${p['entry_px']:.2f} → <b>${p.get('last_px', p['entry_px']):.2f}</b></td>"
-                f"<td style='color:#ef4444'><b>-${sl_usd_1k:,.2f}</b> <span style='color:#94a3b8'>(Stop ${p['stop_px']:.2f}, -{sl_pct:.1f}%)</span><br><span style='font-size:11px;color:#64748b'>Alpaca $10k scale: -${sl_usd_1k*10:,.0f}</span></td>"
-                f"<td style='color:#22c55e'><b>Uncapped Regime TP</b> <span style='color:#94a3b8'>(Live: ${upnl:+,.2f})</span><br><span style='font-size:11px;color:#94a3b8'>+1R = +${tp1r_1k:,.2f} · +2R = +${tp2r_1k:,.2f} ($10k: +${tp1r_1k*10:,.0f} / +${tp2r_1k*10:,.0f})</span></td>"
-                f"<td style='color:#cbd5e1;font-size:12px'>{d.get('next_trigger', 'Exits on VIX/VIX3M regime flip')}</td></tr>"
+                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td><span class='{s_cls}'>{s_lbl.upper()}</span></td>"
+                f"<td class='num'>{p['entry_px']:.2f} → <b>{p.get('last_px', p['entry_px']):.2f}</b></td>"
+                f"<td class='num' style='color:#c00000'><b>-${sl_usd_1k:,.2f}</b> <span class='muted'>(@ {p['stop_px']:.2f}, -{sl_pct:.1f}%)</span>"
+                f"<div class='muted' style='font-size:10px'>Alpaca $10k scale: -${sl_usd_1k*10:,.0f}</div></td>"
+                f"<td class='num' style='color:#008000'><b>Uncapped Regime TP</b> <span class='muted'>(Now: ${upnl:+,.2f})</span>"
+                f"<div class='muted' style='font-size:10px'>+1R: +${sl_usd_1k:,.2f} · +2R: +${sl_usd_1k*2:,.2f} ($10k: +${sl_usd_1k*10:,.0f} / +${sl_usd_1k*20:,.0f})</div></td>"
+                f"<td>{d.get('next_trigger', 'Exits on VIX/VIX3M regime flip')}</td></tr>"
             )
+            tkt += 1
         else:
-            pos_rows += f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td style='color:#64748b'>FLAT</td><td>—</td><td>—</td><td>—</td><td>—</td><td>$0.00</td><td>$0.00</td><td style='color:#64748b'>{d.get('justification', 'Waiting for regime signal')[:85]}</td></tr>"
-            risk_rows += f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td style='color:#64748b'>FLAT</td><td>—</td><td style='color:#64748b'>$0.00 risk</td><td style='color:#64748b'>$0.00</td><td style='color:#94a3b8;font-size:12px'>{d.get('next_trigger', '—')}</td></tr>"
+            risk_rows += (
+                f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td><span class='tag-flat'>FLAT</span></td>"
+                f"<td class='num'>—</td><td class='num muted'>$0.00</td><td class='num muted'>$0.00</td>"
+                f"<td class='muted'>{d.get('next_trigger', '—')}</td></tr>"
+            )
+
+    if not trade_rows:
+        trade_rows = "<tr><td colspan='11' style='text-align:center;color:#666;padding:12px'>No open positions.</td></tr>"
 
     sig_rows = ""
     for a in ("SPX", "NSX", "GOLD", "SILVER"):
         d = live_diag.get(a, {})
         cur_p = st["positions"].get(a)
-        active_lbl = ("LONG" if cur_p["side"] > 0 else "SHORT") if cur_p else "FLAT"
-        ac_col = "#22c55e" if active_lbl == "LONG" else ("#ef4444" if active_lbl == "SHORT" else "#94a3b8")
-        lv_sig = d.get("live_sig", active_lbl)
-        lv_col = "#22c55e" if lv_sig == "LONG" else ("#ef4444" if lv_sig == "SHORT" else "#94a3b8")
+        active_lbl = ("BUY" if cur_p["side"] > 0 else "SELL") if cur_p else "FLAT"
+        ac_cls = "tag-buy" if active_lbl == "BUY" else ("tag-sell" if active_lbl == "SELL" else "tag-flat")
+        lv_sig = d.get("live_sig", "FLAT")
+        lv_cls = "tag-buy" if lv_sig == "LONG" else ("tag-sell" if lv_sig == "SHORT" else "tag-flat")
         sig_rows += (
             f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td>"
-            f"<td style='color:{ac_col};font-weight:700'>{active_lbl}</td>"
-            f"<td style='color:{lv_col};font-weight:700'>{lv_sig}</td>"
-            f"<td style='color:#e2e8f0;font-size:12px'>{d.get('justification', '—')}<div style='color:#64748b;font-size:11px;margin-top:3px'>{d.get('metrics', '')}</div></td>"
-            f"<td style='color:#94a3b8;font-size:12px'>{d.get('next_trigger', '—')}</td></tr>"
+            f"<td><span class='{ac_cls}'>{active_lbl}</span></td>"
+            f"<td><span class='{lv_cls}'>{lv_sig}</span></td>"
+            f"<td>{d.get('justification', '—')}<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>{d.get('metrics', '')}</div></td>"
+            f"<td class='muted'>{d.get('next_trigger', '—')}</td></tr>"
         )
-
-    ev_html = ""
-    evs = st.get("history_events", [])
-    if evs:
-        ev_html = "".join(f"<li style='margin:4px 0;color:#cbd5e1;font-family:monospace;font-size:12px'>{e}</li>" for e in evs[-10:][::-1])
-    else:
-        ev_html = "<li style='color:#64748b'>No signal transitions logged yet.</li>"
 
     tr_rows = ""
     if len(tr_df) > 0:
-        for _, r in tr_df.tail(30).iloc[::-1].iterrows():
-            pc = "#22c55e" if r["net_pnl"] >= 0 else "#ef4444"
-            sc = "#22c55e" if r["side"] == "LONG" else "#ef4444"
+        for _, r in tr_df.tail(40).iloc[::-1].iterrows():
+            pc = "#008000" if r["net_pnl"] >= 0 else "#c00000"
+            sc = "tag-buy" if r["side"] == "LONG" else "tag-sell"
             tr_rows += (
-                f"<tr><td>#{int(r['trade_id'])}</td><td><b>{r['asset']}</b></td><td style='color:{sc}'>{r['side']}</td>"
-                f"<td>{r['entry_date']} → {r['exit_date']}</td><td>${r['entry_px']:.2f} → ${r['exit_px']:.2f}</td>"
-                f"<td style='color:{pc};font-weight:700'>${r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td><td>{r['exit_reason']}</td></tr>"
+                f"<tr><td class='num'>#{int(r['trade_id'])}</td><td><b>{r['asset']}</b></td><td><span class='{sc}'>{r['side'].lower()}</span></td>"
+                f"<td>{r['entry_date']}</td><td>{r['exit_date']}</td><td class='num'>{r['entry_px']:.2f}</td><td class='num'>{r['exit_px']:.2f}</td>"
+                f"<td class='num' style='color:{pc};font-weight:700'>{r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td><td>{r['exit_reason']}</td></tr>"
             )
     else:
-        tr_rows = "<tr><td colspan='7' style='text-align:center;color:#64748b;padding:18px'>No closed trades yet — live positions & server-side stops are active!</td></tr>"
+        tr_rows = "<tr><td colspan='9' style='text-align:center;color:#666;padding:12px'>No closed deals in Account History yet — active trades are open in the Trade tab.</td></tr>"
 
-    # Plot daily equity once >= 5 daily closes exist; until then plot live hourly snapshots!
+    evs = st.get("history_events", [])
+    journal_rows = ""
+    if evs:
+        for e in evs[-25:][::-1]:
+            journal_rows += f"<tr><td style='font-family:Consolas,monospace;font-size:11px'>{e}</td></tr>"
+    else:
+        journal_rows = "<tr><td class='muted'>TF4-VTR-CHAMP EA initialized. Waiting for next daily close signal...</td></tr>"
+
+    # --- Classic MT5 Black & Lime Equity Chart + VIX/VIX3M Sub-Window ---
     plot_src = eq_df if len(eq_df) >= 5 else intra_df
-    plot_lbl = "Daily Close Curve" if len(eq_df) >= 5 else "Live Hourly Snapshots (switches to Daily after Day 5)"
-    svg_eq = "<div style='color:#64748b;font-size:12px;padding:18px;text-align:center'>Collecting first points...</div>"
+    plot_mode = "D1" if len(eq_df) >= 5 else "H1"
+    svg_chart = "<div style='color:#00ff00;font-family:Consolas,monospace;padding:30px;text-align:center'>Waiting for chart bars...</div>"
     if len(plot_src) >= 2:
         vals = plot_src["equity"].to_numpy(dtype=float)
+        vrs = plot_src["vix_ratio"].to_numpy(dtype=float) if "vix_ratio" in plot_src.columns else np.full(len(vals), macro["vix_ratio"])
         mn = min(float(np.min(vals)), 1000.0) - 2.0
         mx = max(float(np.max(vals)), 1000.0) + 2.0
         if mx - mn < 8.0:
             mid = 0.5 * (mx + mn)
             mn, mx = mid - 4.0, mid + 4.0
-        W, H, pL, pR, pT, pB = 960, 175, 58, 16, 16, 22
+        W, H, pL, pR, pT = 920, 290, 12, 62, 22
+        eqH, gapH, vixH, pB = 165, 16, 65, 22
+        vTop = pT + eqH + gapH
         x_of = lambda i: pL + (i / (len(vals) - 1)) * (W - pL - pR)
-        y_of = lambda v: pT + (1.0 - (v - mn) / (mx - mn)) * (H - pT - pB)
-        pts = " ".join(f"{x_of(i):.1f},{y_of(v):.1f}" for i, v in enumerate(vals))
-        y1k = y_of(1000.0)
-        area = f"{x_of(0):.1f},{H-pB} {pts} {x_of(len(vals)-1):.1f},{H-pB}"
-        col_ln = "#22c55e" if vals[-1] >= 1000.0 else "#ef4444"
-        fill_ln = "rgba(34,197,94,0.14)" if vals[-1] >= 1000.0 else "rgba(239,68,68,0.14)"
+        y_eq = lambda v: pT + (1.0 - (v - mn) / (mx - mn)) * eqH
+        y_vr = lambda v: vTop + (1.0 - (max(0.75, min(1.20, v)) - 0.75) / 0.45) * vixH
+
+        # Classic MT5 green dashed grid
+        grid = ""
+        for k in range(5):
+            gv = mn + (k / 4.0) * (mx - mn)
+            gy = y_eq(gv)
+            grid += f"<line x1='{pL}' y1='{gy:.1f}' x2='{W-pR}' y2='{gy:.1f}' stroke='#1e361e' stroke-dasharray='2,3'/>"
+            grid += f"<text x='{W-pR+5}' y='{gy+3:.1f}' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>{gv:,.2f}</text>"
+        for k in range(6):
+            gx = pL + (k / 5.0) * (W - pL - pR)
+            grid += f"<line x1='{gx:.1f}' y1='{pT}' x2='{gx:.1f}' y2='{vTop+vixH}' stroke='#1a2e1a' stroke-dasharray='2,3'/>"
+
+        y1k = y_eq(1000.0)
+        pts_eq = " ".join(f"{x_of(i):.1f},{y_eq(v):.1f}" for i, v in enumerate(vals))
+        pts_vr = " ".join(f"{x_of(i):.1f},{y_vr(v):.1f}" for i, v in enumerate(vrs))
+        y090, y100 = y_vr(0.90), y_vr(1.00)
         t_col = "date" if "date" in plot_src.columns else "ts_trt"
         t0_s = str(plot_src[t_col].iloc[0])
         t1_s = str(plot_src[t_col].iloc[-1])
-        svg_eq = (
-            f"<div style='font-size:11px;color:#64748b;margin-bottom:6px'>{plot_lbl} · {len(vals)} points</div>"
-            f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto'>"
-            f"<line x1='{pL}' y1='{y1k:.1f}' x2='{W-pR}' y2='{y1k:.1f}' stroke='#64748b' stroke-dasharray='4,4' stroke-width='1'/>"
-            f"<text x='{pL-6}' y='{pT+4}' fill='#94a3b8' font-size='10' text-anchor='end'>${mx:,.1f}</text>"
-            f"<text x='{pL-6}' y='{y1k+3:.1f}' fill='#94a3b8' font-size='10' text-anchor='end'>$1,000</text>"
-            f"<text x='{pL-6}' y='{H-pB}' fill='#94a3b8' font-size='10' text-anchor='end'>${mn:,.1f}</text>"
-            f"<text x='{pL}' y='{H-4}' fill='#64748b' font-size='10'>{t0_s}</text>"
-            f"<text x='{W-pR}' y='{H-4}' fill='#64748b' font-size='10' text-anchor='end'>{t1_s}</text>"
-            f"<polygon points='{area}' fill='{fill_ln}'/>"
-            f"<polyline fill='none' stroke='{col_ln}' stroke-width='2.5' points='{pts}'/>"
-            f"<circle cx='{x_of(len(vals)-1):.1f}' cy='{y_of(vals[-1]):.1f}' r='4' fill='{col_ln}'/>"
+
+        svg_chart = (
+            f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto;display:block;background:#000000'>"
+            f"{grid}"
+            f"<line x1='{pL}' y1='{y1k:.1f}' x2='{W-pR}' y2='{y1k:.1f}' stroke='#008800' stroke-dasharray='5,3' stroke-width='1.1'/>"
+            f"<rect x='{W-pR+2}' y='{y_eq(vals[-1])-7:.1f}' width='58' height='14' fill='#00a000'/>"
+            f"<text x='{W-pR+5}' y='{y_eq(vals[-1])+3:.1f}' fill='#000' font-size='10' font-weight='700' font-family='Consolas,monospace'>{vals[-1]:,.2f}</text>"
+            f"<polyline fill='none' stroke='#00ff00' stroke-width='2' points='{pts_eq}'/>"
+            f"<circle cx='{x_of(len(vals)-1):.1f}' cy='{y_eq(vals[-1]):.1f}' r='3.5' fill='#00ff00'/>"
+            f"<text x='{pL+4}' y='14' fill='#00ff00' font-size='11' font-family='Consolas,monospace'>TF4_EQUITY,{plot_mode}  Start:1000.00  High:{np.max(vals):,.2f}  Low:{np.min(vals):,.2f}  Now:{vals[-1]:,.2f}</text>"
+            # Divider + VIX/VIX3M MT5 Indicator Sub-Window
+            f"<line x1='{pL}' y1='{vTop-6}' x2='{W-pR}' y2='{vTop-6}' stroke='#555' stroke-width='1'/>"
+            f"<line x1='{pL}' y1='{y090:.1f}' x2='{W-pR}' y2='{y090:.1f}' stroke='#d97706' stroke-dasharray='4,3' stroke-width='1'/>"
+            f"<line x1='{pL}' y1='{y100:.1f}' x2='{W-pR}' y2='{y100:.1f}' stroke='#ef4444' stroke-dasharray='4,3' stroke-width='1'/>"
+            f"<text x='{W-pR+5}' y='{y090+3:.1f}' fill='#f59e0b' font-size='9' font-family='Consolas,monospace'>0.90</text>"
+            f"<text x='{W-pR+5}' y='{y100+3:.1f}' fill='#ef4444' font-size='9' font-family='Consolas,monospace'>1.00</text>"
+            f"<polyline fill='none' stroke='#00e5ff' stroke-width='1.8' points='{pts_vr}'/>"
+            f"<text x='{pL+4}' y='{vTop+10}' fill='#00e5ff' font-size='10' font-family='Consolas,monospace'>VIX/VIX3M(1) {macro['vix_ratio']:.4f}  [&lt;0.90 Contango | 0.90-1.00 Stress | &gt;=1.00 Panic]</text>"
+            f"<text x='{pL+4}' y='{H-5}' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>{t0_s}</text>"
+            f"<text x='{W-pR}' y='{H-5}' fill='#9fb89f' font-size='10' text-anchor='end' font-family='Consolas,monospace'>{t1_s}</text>"
             f"</svg>"
         )
 
-    alp_box = ""
+    # --- Alpaca Broker Summary (Navigator Box + Toolbar Badge) ---
+    alp_nav_html = "<div class='muted' style='padding:4px 0'>Not connected (Ledger mode)</div>"
+    alp_tb_badge = ""
     if alpaca_summary and alpaca_summary.get("equity"):
         aeq = float(alpaca_summary["equity"])
         alast = float(alpaca_summary.get("last_equity", aeq))
         dpnl = aeq - alast
         dpct = (dpnl / alast * 100.0) if alast > 0 else 0.0
-        dc = "#22c55e" if dpnl >= 0 else "#ef4444"
+        dc = "#008000" if dpnl >= 0 else "#c00000"
         bp = float(alpaca_summary.get("buying_power", 0.0))
-        alp_box = (
-            f"<div class='card' style='border-color:#22c55e55'><h2>Live Alpaca Paper Broker Sync (Server-Side GTC Stops Armed)</h2>"
-            f"<div style='display:flex;gap:28px;flex-wrap:wrap;font-size:13px'>"
-            f"<div><span style='color:#94a3b8'>Alpaca Equity:</span> <b style='font-size:16px'>${aeq:,.2f}</b></div>"
-            f"<div><span style='color:#94a3b8'>Today P&amp;L:</span> <b style='color:{dc};font-size:16px'>${dpnl:+,.2f} ({dpct:+.2f}%)</b></div>"
-            f"<div><span style='color:#94a3b8'>Buying Power:</span> <b>${bp:,.2f}</b></div>"
-            f"<div><span style='color:#94a3b8'>Status:</span> <b style='color:#22c55e'>LIVE HOURLY SYNC</b></div>"
-            f"</div></div>"
+        alp_nav_html = (
+            f"<div class='kv'><span>Alpaca Equity</span><b>${aeq:,.2f}</b></div>"
+            f"<div class='kv'><span>Today P&amp;L</span><b style='color:{dc}'>${dpnl:+,.2f} ({dpct:+.2f}%)</b></div>"
+            f"<div class='kv'><span>Buying Power</span><b>${bp:,.2f}</b></div>"
+            f"<div class='kv'><span>Sizing Cap</span><b>$10,000 Base (GTC Stops ON)</b></div>"
         )
+        alp_tb_badge = f"<span class='tb-chip'>Alpaca: <b>${aeq:,.2f}</b> (<span style='color:{dc}'>{dpnl:+,.2f}</span>)</span>"
 
     tot_ret = (st["equity"] / st["start_capital"] - 1.0) * 100.0
     wr = (st["wins"] / st["total_trades"] * 100.0) if st["total_trades"] > 0 else 0.0
     dd = (st["equity"] / st["peak_equity"] - 1.0) * 100.0
-    rc = "#ef4444" if macro["vix_ratio"] >= 1.0 else ("#f59e0b" if macro["vix_ratio"] >= 0.90 else "#14b8a6")
+    reg_col = "#c00000" if macro["vix_ratio"] >= 1.0 else ("#b45309" if macro["vix_ratio"] >= 0.90 else "#008000")
     now_utc = datetime.now(timezone.utc)
     tr_now_str = now_utc.astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
     ny_now_str = now_utc.astimezone(NY_TZ).strftime("%H:%M NY")
@@ -494,82 +555,160 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
 
     html = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TF4-VTR-CHAMP Live Paper Portfolio ($1,000)</title>
+<title>TF4-VTR-CHAMP — MetaTrader 5 Paper Terminal</title>
 <style>
-  body{{background:#0f172a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:18px;margin:0;font-size:13px}}
-  .wrap{{max-width:1200px;margin:0 auto}}
-  .hdr{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:14px;margin-bottom:16px;flex-wrap:wrap;gap:10px}}
-  .kpis{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}}
-  .kpi{{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:13px}}
-  .lbl{{color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.5px}}
-  .val{{font-size:20px;font-weight:700;margin-top:4px}}
-  .card{{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:14px;margin-bottom:16px;overflow-x:auto}}
-  h2{{font-size:14px;margin:0 0 12px 0;color:#f8fafc}}
-  table{{width:100%;border-collapse:collapse;min-width:640px}}
-  th,td{{padding:9px 10px;text-align:left;border-bottom:1px solid #334155}}
-  th{{color:#94a3b8;font-size:11px;text-transform:uppercase;background:#0f172a}}
-  .pill{{display:inline-block;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700}}
-  .tabs{{display:flex;gap:8px;margin-bottom:16px;border-bottom:1px solid #334155;padding-bottom:8px;flex-wrap:wrap}}
-  .tbtn{{background:#1e293b;color:#94a3b8;border:1px solid #334155;padding:7px 14px;border-radius:6px;cursor:pointer;font-weight:600;font-size:12px}}
-  .tbtn.active{{background:#2563eb;color:#fff;border-color:#2563eb}}
-  .tabpane{{display:none}} .tabpane.active{{display:block}}
-</style></head><body><div class="wrap">
-  <div class="hdr">
-    <div>
-      <h1 style="margin:0;font-size:19px">TF4-VTR-CHAMP · Live Cloud Paper Portfolio</h1>
-      <div style="color:#94a3b8;font-size:12px;margin-top:4px">
-        Last Update (Türkiye): <b style="color:#f8fafc">{tr_now_str}</b> <span id="ageBadge" style="color:#38bdf8;font-weight:600"></span> · ({ny_now_str}) · Signal Close: <b>{st.get('last_date','—')}</b>
-      </div>
-      <div style="color:#64748b;font-size:11px;margin-top:2px">
-        Auto-Schedule: Mon–Fri <b>17:17–01:47 TRT</b> (~every 30m during US Market · daily close signal after 00:10 TRT)
-      </div>
+  *{{box-sizing:border-box}}
+  body{{background:#3a6ea5;background-image:linear-gradient(135deg,#2b547e 0%,#1f3b5c 100%);color:#111;font-family:'Tahoma','Segoe UI',Arial,sans-serif;font-size:12px;margin:0;padding:10px}}
+  .mt5-win{{max-width:1340px;margin:0 auto;background:#ece9d8;border:2px solid #003c74;box-shadow:0 10px 28px rgba(0,0,0,.45)}}
+  .titlebar{{background:linear-gradient(90deg,#0a246a 0%,#3a6ea5 65%,#7ca6d8 100%);color:#fff;padding:5px 10px;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:12px;gap:8px;flex-wrap:wrap}}
+  .menubar{{background:#ece9d8;border-bottom:1px solid #aca899;padding:3px 8px;display:flex;gap:14px;font-size:11px;color:#222;flex-wrap:wrap}}
+  .toolbar{{background:#f3f1e6;border-bottom:1px solid #aca899;padding:5px 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px}}
+  .tb-btn{{background:#ece9d8;border:1px solid #808080;border-top-color:#fff;border-left-color:#fff;padding:2px 8px;font-weight:700;display:inline-flex;align-items:center;gap:5px}}
+  .tb-chip{{background:#fff;border:1px inset #999;padding:2px 8px;font-family:Consolas,monospace;font-size:11px}}
+  .workspace{{display:grid;grid-template-columns:285px 1fr;gap:4px;padding:4px;background:#808080}}
+  .pane{{background:#ece9d8;border:1px solid #fff;border-right-color:#666;border-bottom-color:#666;display:flex;flex-direction:column;min-width:0}}
+  .pane-hdr{{background:linear-gradient(180deg,#d8d4c4 0%,#bfb9a4 100%);border-bottom:1px solid #808080;padding:3px 7px;font-weight:700;font-size:11px;color:#111;display:flex;justify-content:space-between;align-items:center}}
+  .pane-body{{background:#fff;flex:1;overflow-x:auto}}
+  .nav-body{{background:#f8f7f2;padding:7px 9px;font-size:11px}}
+  .kv{{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dotted #d8d4c4;font-family:Consolas,monospace}}
+  .kv span{{color:#444;font-family:Tahoma,sans-serif}}
+  .toolbox{{margin:0 4px 4px 4px;background:#ece9d8;border:1px solid #fff;border-right-color:#666;border-bottom-color:#666}}
+  .tb-pane{{display:none;background:#fff;overflow-x:auto;min-height:165px}} .tb-pane.active{{display:block}}
+  .mt5-tabs{{background:#d8d4c4;border-top:1px solid #808080;display:flex;gap:2px;padding:3px 6px 0 6px;flex-wrap:wrap}}
+  .mt5-tab{{background:#dcd8c8;border:1px solid #808080;border-bottom:none;padding:4px 12px;cursor:pointer;font-size:11px;font-weight:700;color:#333;border-radius:2px 2px 0 0}}
+  .mt5-tab.active{{background:#fff;color:#0a246a;position:relative;top:1px;padding-bottom:5px}}
+  table{{width:100%;border-collapse:collapse;font-size:11px}}
+  th{{background:linear-gradient(180deg,#f5f4ee 0%,#dfdcd0 100%);border-right:1px solid #c5c2b4;border-bottom:1px solid #999;padding:4px 7px;text-align:left;color:#222;font-weight:700;white-space:nowrap}}
+  td{{padding:4px 7px;border-bottom:1px solid #e6e4dc;border-right:1px solid #f0eee6;vertical-align:top}}
+  tr:nth-child(even) td{{background:#f9f8f4}}
+  tr:hover td{{background:#e8f1fb}}
+  .num{{text-align:right;font-family:Consolas,monospace;white-space:nowrap}}
+  .muted{{color:#666}}
+  .tag-buy{{background:#e6f4ea;color:#007a00;border:1px solid #86c993;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}}
+  .tag-sell{{background:#fde8e8;color:#c00000;border:1px solid #e5989b;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}}
+  .tag-flat{{background:#eeeeee;color:#555;border:1px solid #bbb;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}}
+  .summary-bar{{background:#ece9d8;border-top:1px solid #999;padding:5px 8px;display:flex;flex-wrap:wrap;gap:14px;font-family:Consolas,monospace;font-size:11px;font-weight:700;color:#111}}
+  .statusbar{{background:#ece9d8;border-top:1px solid #aca899;padding:3px 8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11px;color:#333}}
+  .sb-cell{{border:1px inset #bbb;padding:1px 7px;background:#f4f3ec}}
+  @media(max-width:860px){{.workspace{{grid-template-columns:1fr}}}}
+</style></head><body>
+<div class="mt5-win">
+  <div class="titlebar">
+    <div>▣ TF4-VTR-CHAMP — MetaTrader 5 Cloud Paper Terminal (Trial N=11)</div>
+    <div style="font-family:Consolas,monospace;font-weight:400;font-size:11px">
+      Türkiye: <b>{tr_now_str}</b> <span id="ageBadge" style="color:#a7f3d0;font-weight:700"></span> · ({ny_now_str})
     </div>
-    <div><span class="pill" style="background:{rc}22;color:{rc};border:1px solid {rc}">LIVE VIX/VIX3M: {macro['vix_ratio']:.4f} · {macro['regime']}</span></div>
   </div>
-  <div class="tabs">
-    <button class="tbtn active" onclick="openTab('tabOverview',this)">Portfolio Overview</button>
-    <button class="tbtn" onclick="openTab('tabSignals',this)">Signals, Justification &amp; TP/SL ($)</button>
+  <div class="menubar">
+    <span><u>F</u>ile</span><span><u>V</u>iew</span><span><u>I</u>nsert</span><span><u>C</u>harts</span><span><u>T</u>ools</span><span><u>W</u>indow</span><span><u>H</u>elp</span>
   </div>
-
-  <div id="tabOverview" class="tabpane active">
-    {alp_box}
-    <div class="kpis">
-      <div class="kpi"><div class="lbl">$1k Ledger Equity</div><div class="val" style="color:{'#22c55e' if tot_ret>=0 else '#ef4444'}">${st['equity']:,.2f}</div><div style="color:#94a3b8;font-size:11px">{tot_ret:+.2f}% since $1,000</div></div>
-      <div class="kpi"><div class="lbl">Idle Cash &amp; Margin Free</div><div class="val" style="color:#38bdf8">${idle_cash_1k:,.2f}</div><div style="color:#94a3b8;font-size:11px">Used {gross_lev_now:.2f}x / 8.0x · Free BP ${free_margin_1k:,.0f}</div></div>
-      <div class="kpi"><div class="lbl">Drawdown</div><div class="val" style="color:{'#ef4444' if dd<-10 else '#e2e8f0'}">{dd:.2f}%</div><div style="color:#94a3b8;font-size:11px">Peak ${st['peak_equity']:,.2f}</div></div>
-      <div class="kpi"><div class="lbl">Closed Trades</div><div class="val">{st['total_trades']}</div><div style="color:#94a3b8;font-size:11px">WR {wr:.1f}% · Realized ${st['realized_pnl']:+,.2f}</div></div>
-      <div class="kpi"><div class="lbl">Live VIX / VIX3M</div><div class="val" style="color:{rc}">{macro['vix_ratio']:.4f}</div><div style="color:#94a3b8;font-size:11px">VIX {macro['vix']:.2f} / 3M {macro['vix3m']:.2f}</div></div>
-      <div class="kpi"><div class="lbl">TLT 20d Gate</div><div class="val">{macro['tlt_20d']*100:+.2f}%</div><div style="color:#94a3b8;font-size:11px">NSX short gate &lt; -2.0%</div></div>
-    </div>
-    <div class="card"><h2>Live Open Positions (1.00x Kelly Champion)</h2>
-      <table><thead><tr><th>Asset</th><th>Side</th><th>Entry</th><th>Entry Px</th><th>Live Px</th><th>3xADR Stop</th><th>Notional (Lev)</th><th>Live uPnL</th><th>Reason</th></tr></thead>
-      <tbody>{pos_rows}</tbody></table>
-    </div>
-    <div class="card"><h2>$1,000 Paper Equity Curve</h2>{svg_eq}</div>
-    <div class="card"><h2>Closed Trade Log (Latest 30)</h2>
-      <table><thead><tr><th>ID</th><th>Asset</th><th>Side</th><th>Dates</th><th>Entry → Exit</th><th>Net P&amp;L (ROI)</th><th>Exit Reason</th></tr></thead>
-      <tbody>{tr_rows}</tbody></table>
-    </div>
+  <div class="toolbar">
+    <span class="tb-btn"><span style="color:#00a000">▶</span> Algo Trading: ON</span>
+    <span class="tb-chip">VIX/VIX3M: <b style="color:{reg_col}">{macro['vix_ratio']:.4f} ({macro['regime']})</b></span>
+    <span class="tb-chip">VIX: <b>{macro['vix']:.2f}</b> · 3M: <b>{macro['vix3m']:.2f}</b> · TLT 20d: <b>{macro['tlt_20d']*100:+.2f}%</b></span>
+    <span class="tb-chip">Idle Cash: <b style="color:#0a246a">${idle_cash_1k:,.2f}</b> (Free Margin: <b>${free_margin_1k:,.0f}</b>)</span>
+    {alp_tb_badge}
   </div>
 
-  <div id="tabSignals" class="tabpane">
-    <div class="card"><h2>1. Last Signal &amp; Live Justification (Why Each Asset Is Long / Short / Flat)</h2>
-      <table><thead><tr><th>Asset</th><th>Active Pos</th><th>Live Close Signal</th><th>Exact Justification &amp; Live Indicators</th><th>Next Flip / Exit Trigger</th></tr></thead>
-      <tbody>{sig_rows}</tbody></table>
+  <div class="workspace">
+    <!-- LEFT SIDEBAR: MT5 Market Watch + Navigator / Account -->
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <div class="pane">
+        <div class="pane-hdr"><span>Market Watch: {tr_now_str[11:16]} TRT</span><span>4 Symbols</span></div>
+        <div class="pane-body">
+          <table><thead><tr><th>Symbol</th><th class="num">Price</th><th class="num">5d %</th><th>Pos</th></tr></thead>
+          <tbody>{mw_rows}</tbody></table>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-hdr"><span>Account &amp; Idle Cash ($1,000 Ledger)</span><span>8x Cap</span></div>
+        <div class="nav-body">
+          <div class="kv"><span>Balance (Cash)</span><b>${st['cash']:,.2f}</b></div>
+          <div class="kv"><span>Equity</span><b style="color:{'#008000' if tot_ret>=0 else '#c00000'}">${st['equity']:,.2f} ({tot_ret:+.2f}%)</b></div>
+          <div class="kv"><span>Idle Cash (Free)</span><b style="color:#0a246a">${idle_cash_1k:,.2f}</b></div>
+          <div class="kv"><span>Free Buying Power</span><b>${free_margin_1k:,.0f} ({gross_lev_now:.2f}x / 8.0x)</b></div>
+          <div class="kv"><span>Margin Level</span><b>{margin_lvl_pct:,.0f}%</b></div>
+          <div class="kv"><span>Drawdown / Peak</span><b>{dd:.2f}% / ${st['peak_equity']:,.2f}</b></div>
+          <div class="kv"><span>Closed Deals / WR</span><b>{st['total_trades']} ({wr:.1f}%)</b></div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-hdr"><span>Broker Mirror: Alpaca Paper</span><span>LIVE</span></div>
+        <div class="nav-body">{alp_nav_html}</div>
+      </div>
     </div>
-    <div class="card"><h2>2. Current Positions — Exact Stop-Loss ($) &amp; Take-Profit ($)</h2>
-      <table><thead><tr><th>Asset</th><th>Side</th><th>Entry → Live</th><th>Hard Stop-Loss ($ Risk)</th><th>Take-Profit ($ Value / Rule)</th><th>Auto-Exit Rule</th></tr></thead>
-      <tbody>{risk_rows}</tbody></table>
+
+    <!-- RIGHT MAIN PANE: MT5 Black & Lime Chart + VIX/VIX3M Sub-Window -->
+    <div class="pane">
+      <div class="pane-hdr"><span>TF4_EQUITY, {plot_mode} — Paper Equity &amp; VIX/VIX3M Oscillator</span><span>Signal Close: {st.get('last_date','—')}</span></div>
+      <div class="pane-body" style="background:#000;padding:2px">{svg_chart}</div>
     </div>
-    <div class="card"><h2>Recent Signal &amp; Execution Log</h2>
-      <ul style="margin:0;padding-left:18px">{ev_html}</ul>
+  </div>
+
+  <!-- BOTTOM DOCK: Classic MT5 Toolbox with Bottom Tabs -->
+  <div class="toolbox">
+    <div class="pane-hdr"><span>Toolbox — TF4-VTR-CHAMP Live Execution &amp; Risk</span><span>Total Stop Risk: -${total_sl_risk:,.2f} ($10k: -${total_sl_risk*10:,.0f})</span></div>
+
+    <div id="tTrade" class="tb-pane active">
+      <table>
+        <thead><tr><th>Symbol</th><th class="num">Ticket</th><th>Time</th><th>Type</th><th class="num">Volume (Lev)</th><th class="num">Price</th><th class="num">S / L</th><th class="num">T / P</th><th class="num">Live Price</th><th class="num">Swap</th><th class="num">Profit ($)</th></tr></thead>
+        <tbody>{trade_rows}</tbody>
+      </table>
+      <div class="summary-bar">
+        <span>Balance: ${st['cash']:,.2f}</span>
+        <span>Equity: ${st['equity']:,.2f}</span>
+        <span>Idle Cash: ${idle_cash_1k:,.2f}</span>
+        <span>Margin Used: ${used_margin_1k:,.2f}</span>
+        <span>Free Margin: ${free_margin_1k:,.0f}</span>
+        <span style="margin-left:auto;color:{'#008000' if total_upnl>=0 else '#c00000'}">Floating P/L: ${total_upnl:+,.2f}</span>
+      </div>
     </div>
+
+    <div id="tSignals" class="tb-pane">
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">1. Last Signal &amp; Live Justification (Why Each Asset Is Buy / Sell / Flat)</div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Active Pos</th><th>Live Signal</th><th>Exact Justification &amp; Indicators</th><th>Next Flip / Exit Trigger</th></tr></thead>
+        <tbody>{sig_rows}</tbody>
+      </table>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">2. Current Positions — Exact Stop-Loss ($) &amp; Take-Profit ($)</div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Type</th><th class="num">Entry → Live</th><th class="num">Stop-Loss ($ Risk)</th><th class="num">Take-Profit ($ Value / Rule)</th><th>Auto-Exit Rule</th></tr></thead>
+        <tbody>{risk_rows}</tbody>
+      </table>
+    </div>
+
+    <div id="tHistory" class="tb-pane">
+      <table>
+        <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Open Date</th><th>Close Date</th><th class="num">Open Px</th><th class="num">Close Px</th><th class="num">Profit (ROI)</th><th>Comment</th></tr></thead>
+        <tbody>{tr_rows}</tbody>
+      </table>
+    </div>
+
+    <div id="tJournal" class="tb-pane">
+      <table>
+        <thead><tr><th>Execution &amp; Signal Journal (Newest First)</th></tr></thead>
+        <tbody>{journal_rows}</tbody>
+      </table>
+    </div>
+
+    <div class="mt5-tabs">
+      <button class="mt5-tab active" onclick="mtTab('tTrade',this)">Trade ({len(st['positions'])})</button>
+      <button class="mt5-tab" onclick="mtTab('tSignals',this)">Signals, Justification &amp; TP/SL ($)</button>
+      <button class="mt5-tab" onclick="mtTab('tHistory',this)">History ({st['total_trades']})</button>
+      <button class="mt5-tab" onclick="mtTab('tJournal',this)">Journal</button>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span class="sb-cell">● Connected (Cloud Autopilot · cron-job.org)</span>
+    <span class="sb-cell">Schedule: Mon–Fri 17:35–00:35 TRT (NY Close Signal @ 00:35 TRT)</span>
+    <span class="sb-cell">Server-Side Alpaca GTC Stops: ARMED</span>
   </div>
 </div>
 <script>
-function openTab(id, btn){{
-  document.querySelectorAll('.tabpane').forEach(p=>p.classList.remove('active'));
-  document.querySelectorAll('.tbtn').forEach(b=>b.classList.remove('active'));
+function mtTab(id, btn){{
+  document.querySelectorAll('.tb-pane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.mt5-tab').forEach(b=>b.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   btn.classList.add('active');
 }}
