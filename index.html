@@ -1,54 +1,164 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TF4-VTR-CHAMP Live Paper Portfolio ($1,000)</title>
+<title>TF4-VTR-CHAMP — MetaTrader 5 Paper Terminal</title>
 <style>
-  body{background:#0f172a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:18px;margin:0;font-size:13px}
-  .wrap{max-width:1200px;margin:0 auto}
-  .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:14px;margin-bottom:16px;flex-wrap:wrap;gap:10px}
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}
-  .kpi{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:13px}
-  .lbl{color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
-  .val{font-size:20px;font-weight:700;margin-top:4px}
-  .card{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:14px;margin-bottom:16px;overflow-x:auto}
-  h2{font-size:14px;margin:0 0 12px 0;color:#f8fafc}
-  table{width:100%;border-collapse:collapse;min-width:640px}
-  th,td{padding:9px 10px;text-align:left;border-bottom:1px solid #334155}
-  th{color:#94a3b8;font-size:11px;text-transform:uppercase;background:#0f172a}
-  .pill{display:inline-block;padding:4px 10px;border-radius:99px;font-size:11px;font-weight:700}
-</style></head><body><div class="wrap">
-  <div class="hdr">
-    <div>
-      <h1 style="margin:0;font-size:19px">TF4-VTR-CHAMP · Live Cloud Paper Portfolio</h1>
-      <div style="color:#94a3b8;font-size:12px;margin-top:4px">
-        Last Update (Türkiye): <b style="color:#f8fafc">2026-12-01 18:29 TRT</b> <span id="ageBadge" style="color:#38bdf8;font-weight:600"></span> · (10:29 NY) · Signal Close: <b>2026-11-30</b>
+  *{box-sizing:border-box}
+  body{background:#3a6ea5;background-image:linear-gradient(135deg,#2b547e 0%,#1f3b5c 100%);color:#111;font-family:'Tahoma','Segoe UI',Arial,sans-serif;font-size:12px;margin:0;padding:10px}
+  .mt5-win{max-width:1340px;margin:0 auto;background:#ece9d8;border:2px solid #003c74;box-shadow:0 10px 28px rgba(0,0,0,.45)}
+  .titlebar{background:linear-gradient(90deg,#0a246a 0%,#3a6ea5 65%,#7ca6d8 100%);color:#fff;padding:5px 10px;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:12px;gap:8px;flex-wrap:wrap}
+  .menubar{background:#ece9d8;border-bottom:1px solid #aca899;padding:3px 8px;display:flex;gap:14px;font-size:11px;color:#222;flex-wrap:wrap}
+  .toolbar{background:#f3f1e6;border-bottom:1px solid #aca899;padding:5px 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px}
+  .tb-btn{background:#ece9d8;border:1px solid #808080;border-top-color:#fff;border-left-color:#fff;padding:2px 8px;font-weight:700;display:inline-flex;align-items:center;gap:5px}
+  .tb-chip{background:#fff;border:1px inset #999;padding:2px 8px;font-family:Consolas,monospace;font-size:11px}
+  .workspace{display:grid;grid-template-columns:285px 1fr;gap:4px;padding:4px;background:#808080}
+  .pane{background:#ece9d8;border:1px solid #fff;border-right-color:#666;border-bottom-color:#666;display:flex;flex-direction:column;min-width:0}
+  .pane-hdr{background:linear-gradient(180deg,#d8d4c4 0%,#bfb9a4 100%);border-bottom:1px solid #808080;padding:3px 7px;font-weight:700;font-size:11px;color:#111;display:flex;justify-content:space-between;align-items:center}
+  .pane-body{background:#fff;flex:1;overflow-x:auto}
+  .nav-body{background:#f8f7f2;padding:7px 9px;font-size:11px}
+  .kv{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dotted #d8d4c4;font-family:Consolas,monospace}
+  .kv span{color:#444;font-family:Tahoma,sans-serif}
+  .toolbox{margin:0 4px 4px 4px;background:#ece9d8;border:1px solid #fff;border-right-color:#666;border-bottom-color:#666}
+  .tb-pane{display:none;background:#fff;overflow-x:auto;min-height:165px} .tb-pane.active{display:block}
+  .mt5-tabs{background:#d8d4c4;border-top:1px solid #808080;display:flex;gap:2px;padding:3px 6px 0 6px;flex-wrap:wrap}
+  .mt5-tab{background:#dcd8c8;border:1px solid #808080;border-bottom:none;padding:4px 12px;cursor:pointer;font-size:11px;font-weight:700;color:#333;border-radius:2px 2px 0 0}
+  .mt5-tab.active{background:#fff;color:#0a246a;position:relative;top:1px;padding-bottom:5px}
+  table{width:100%;border-collapse:collapse;font-size:11px}
+  th{background:linear-gradient(180deg,#f5f4ee 0%,#dfdcd0 100%);border-right:1px solid #c5c2b4;border-bottom:1px solid #999;padding:4px 7px;text-align:left;color:#222;font-weight:700;white-space:nowrap}
+  td{padding:4px 7px;border-bottom:1px solid #e6e4dc;border-right:1px solid #f0eee6;vertical-align:top}
+  tr:nth-child(even) td{background:#f9f8f4}
+  tr:hover td{background:#e8f1fb}
+  .num{text-align:right;font-family:Consolas,monospace;white-space:nowrap}
+  .muted{color:#666}
+  .tag-buy{background:#e6f4ea;color:#007a00;border:1px solid #86c993;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}
+  .tag-sell{background:#fde8e8;color:#c00000;border:1px solid #e5989b;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}
+  .tag-flat{background:#eeeeee;color:#555;border:1px solid #bbb;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}
+  .summary-bar{background:#ece9d8;border-top:1px solid #999;padding:5px 8px;display:flex;flex-wrap:wrap;gap:14px;font-family:Consolas,monospace;font-size:11px;font-weight:700;color:#111}
+  .statusbar{background:#ece9d8;border-top:1px solid #aca899;padding:3px 8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11px;color:#333}
+  .sb-cell{border:1px inset #bbb;padding:1px 7px;background:#f4f3ec}
+  @media(max-width:860px){.workspace{grid-template-columns:1fr}}
+</style></head><body>
+<div class="mt5-win">
+  <div class="titlebar">
+    <div>▣ TF4-VTR-CHAMP — MetaTrader 5 Cloud Paper Terminal (Trial N=11)</div>
+    <div style="font-family:Consolas,monospace;font-weight:400;font-size:11px">
+      Türkiye: <b>2026-12-01 18:48 TRT</b> <span id="ageBadge" style="color:#a7f3d0;font-weight:700"></span> · (10:48 NY)
+    </div>
+  </div>
+  <div class="menubar">
+    <span><u>F</u>ile</span><span><u>V</u>iew</span><span><u>I</u>nsert</span><span><u>C</u>harts</span><span><u>T</u>ools</span><span><u>W</u>indow</span><span><u>H</u>elp</span>
+  </div>
+  <div class="toolbar">
+    <span class="tb-btn"><span style="color:#00a000">▶</span> Algo Trading: ON</span>
+    <span class="tb-chip">VIX/VIX3M: <b style="color:#b45309">0.9415 (HEDGE_STRESS)</b></span>
+    <span class="tb-chip">VIX: <b>20.11</b> · 3M: <b>21.36</b> · TLT 20d: <b>-2.06%</b></span>
+    <span class="tb-chip">Idle Cash: <b style="color:#0a246a">$797.38</b> (Free Margin: <b>$6,377</b>)</span>
+    <span class='tb-chip'>Alpaca: <b>$100,231.00</b> (<span style='color:#008000'>+12.27</span>)</span>
+  </div>
+
+  <div class="workspace">
+    <!-- LEFT SIDEBAR: MT5 Market Watch + Navigator / Account -->
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <div class="pane">
+        <div class="pane-hdr"><span>Market Watch: 18:48 TRT</span><span>4 Symbols</span></div>
+        <div class="pane-body">
+          <table><thead><tr><th>Symbol</th><th class="num">Price</th><th class="num">5d %</th><th>Pos</th></tr></thead>
+          <tbody><tr><td><b>GOLD</b> <span class='muted'>(GLD)</span></td><td class='num'><b>330.84</b></td><td class='num' style='color:#c00000'>-0.65%</td><td><span class='tag-buy'>BUY</span></td></tr><tr><td><b>SILVER</b> <span class='muted'>(SLV)</span></td><td class='num'><b>39.12</b></td><td class='num' style='color:#008000'>+0.55%</td><td><span class='tag-buy'>BUY</span></td></tr><tr><td><b>SPX</b> <span class='muted'>(SPY)</span></td><td class='num'><b>$737.69</b></td><td class='num' style='color:#008000'>+2.13%</td><td><span class='tag-flat'>FLAT</span></td></tr><tr><td><b>NSX</b> <span class='muted'>(QQQ)</span></td><td class='num'><b>$665.20</b></td><td class='num' style='color:#008000'>+2.18%</td><td><span class='tag-flat'>FLAT</span></td></tr></tbody></table>
+        </div>
       </div>
-      <div style="color:#64748b;font-size:11px;margin-top:2px">
-        Auto-Schedule: Mon–Fri <b>17:17–01:47 TRT</b> (~every 30m during US Market · daily close signal after 00:10 TRT)
+      <div class="pane">
+        <div class="pane-hdr"><span>Account &amp; Idle Cash ($1,000 Ledger)</span><span>8x Cap</span></div>
+        <div class="nav-body">
+          <div class="kv"><span>Balance (Cash)</span><b>$999.60</b></div>
+          <div class="kv"><span>Equity</span><b style="color:#c00000">$999.31 (-0.07%)</b></div>
+          <div class="kv"><span>Idle Cash (Free)</span><b style="color:#0a246a">$797.38</b></div>
+          <div class="kv"><span>Free Buying Power</span><b>$6,377 (1.62x / 8.0x)</b></div>
+          <div class="kv"><span>Margin Level</span><b>494%</b></div>
+          <div class="kv"><span>Drawdown / Peak</span><b>-0.27% / $1,002.03</b></div>
+          <div class="kv"><span>Closed Deals / WR</span><b>0 (0.0%)</b></div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="pane-hdr"><span>Broker Mirror: Alpaca Paper</span><span>LIVE</span></div>
+        <div class="nav-body"><div class='kv'><span>Alpaca Equity</span><b>$100,231.00</b></div><div class='kv'><span>Today P&amp;L</span><b style='color:#008000'>$+12.27 (+0.01%)</b></div><div class='kv'><span>Buying Power</span><b>$381,548.84</b></div><div class='kv'><span>Sizing Cap</span><b>$10,000 Base (GTC Stops ON)</b></div></div>
       </div>
     </div>
-    <div><span class="pill" style="background:#f59e0b22;color:#f59e0b;border:1px solid #f59e0b">LIVE VIX/VIX3M: 0.9532 · HEDGE_STRESS</span></div>
+
+    <!-- RIGHT MAIN PANE: MT5 Black & Lime Chart + VIX/VIX3M Sub-Window -->
+    <div class="pane">
+      <div class="pane-hdr"><span>TF4_EQUITY, H1 — Paper Equity &amp; VIX/VIX3M Oscillator</span><span>Signal Close: 2026-11-30</span></div>
+      <div class="pane-body" style="background:#000;padding:2px"><svg viewBox='0 0 920 290' style='width:100%;height:auto;display:block;background:#000000'><line x1='12' y1='187.0' x2='858' y2='187.0' stroke='#1e361e' stroke-dasharray='2,3'/><text x='863' y='190.0' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>996.07</text><line x1='12' y1='145.8' x2='858' y2='145.8' stroke='#1e361e' stroke-dasharray='2,3'/><text x='863' y='148.8' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>998.07</text><line x1='12' y1='104.5' x2='858' y2='104.5' stroke='#1e361e' stroke-dasharray='2,3'/><text x='863' y='107.5' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>1,000.07</text><line x1='12' y1='63.2' x2='858' y2='63.2' stroke='#1e361e' stroke-dasharray='2,3'/><text x='863' y='66.2' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>1,002.07</text><line x1='12' y1='22.0' x2='858' y2='22.0' stroke='#1e361e' stroke-dasharray='2,3'/><text x='863' y='25.0' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>1,004.07</text><line x1='12.0' y1='22' x2='12.0' y2='268' stroke='#1a2e1a' stroke-dasharray='2,3'/><line x1='181.2' y1='22' x2='181.2' y2='268' stroke='#1a2e1a' stroke-dasharray='2,3'/><line x1='350.4' y1='22' x2='350.4' y2='268' stroke='#1a2e1a' stroke-dasharray='2,3'/><line x1='519.6' y1='22' x2='519.6' y2='268' stroke='#1a2e1a' stroke-dasharray='2,3'/><line x1='688.8' y1='22' x2='688.8' y2='268' stroke='#1a2e1a' stroke-dasharray='2,3'/><line x1='858.0' y1='22' x2='858.0' y2='268' stroke='#1a2e1a' stroke-dasharray='2,3'/><line x1='12' y1='105.9' x2='858' y2='105.9' stroke='#008800' stroke-dasharray='5,3' stroke-width='1.1'/><rect x='860' y='113.2' width='58' height='14' fill='#00a000'/><text x='863' y='123.2' fill='#000' font-size='10' font-weight='700' font-family='Consolas,monospace'>999.31</text><polyline fill='none' stroke='#00ff00' stroke-width='2' points='12.0,105.9 181.2,114.2 350.4,64.1 519.6,144.9 688.8,102.2 858.0,120.2'/><circle cx='858.0' cy='120.2' r='3.5' fill='#00ff00'/><text x='16' y='14' fill='#00ff00' font-size='11' font-family='Consolas,monospace'>TF4_EQUITY,H1  Start:1000.00  High:1,002.03  Low:998.11  Now:999.31</text><line x1='12' y1='197' x2='858' y2='197' stroke='#555' stroke-width='1'/><line x1='12' y1='246.3' x2='858' y2='246.3' stroke='#d97706' stroke-dasharray='4,3' stroke-width='1'/><line x1='12' y1='231.9' x2='858' y2='231.9' stroke='#ef4444' stroke-dasharray='4,3' stroke-width='1'/><text x='863' y='249.3' fill='#f59e0b' font-size='9' font-family='Consolas,monospace'>0.90</text><text x='863' y='234.9' fill='#ef4444' font-size='9' font-family='Consolas,monospace'>1.00</text><polyline fill='none' stroke='#00e5ff' stroke-width='1.8' points='12.0,234.5 181.2,234.5 350.4,234.4 519.6,236.2 688.8,236.2 858.0,240.3'/><text x='16' y='213' fill='#00e5ff' font-size='10' font-family='Consolas,monospace'>VIX/VIX3M(1) 0.9415  [&lt;0.90 Contango | 0.90-1.00 Stress | &gt;=1.00 Panic]</text><text x='16' y='285' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>2026-11-30 19:26 TRT</text><text x='858' y='285' fill='#9fb89f' font-size='10' text-anchor='end' font-family='Consolas,monospace'>2026-12-01 18:48 TRT</text></svg></div>
+    </div>
   </div>
-  <div class='card' style='border-color:#22c55e55'><h2>Live Alpaca Paper Broker Sync (Server-Side GTC Stops Armed)</h2><div style='display:flex;gap:28px;flex-wrap:wrap;font-size:13px'><div><span style='color:#94a3b8'>Alpaca Equity:</span> <b style='font-size:16px'>$100,240.33</b></div><div><span style='color:#94a3b8'>Today P&amp;L:</span> <b style='color:#22c55e;font-size:16px'>$+21.60 (+0.02%)</b></div><div><span style='color:#94a3b8'>Buying Power:</span> <b>$381,574.96</b></div><div><span style='color:#94a3b8'>Status:</span> <b style='color:#22c55e'>LIVE HOURLY SYNC</b></div></div></div>
-  <div class="kpis">
-    <div class="kpi"><div class="lbl">$1k Ledger Equity</div><div class="val" style="color:#22c55e">$1,000.18</div><div style="color:#94a3b8;font-size:11px">+0.02% since $1,000</div></div>
-    <div class="kpi"><div class="lbl">Drawdown</div><div class="val" style="color:#e2e8f0">-0.19%</div><div style="color:#94a3b8;font-size:11px">Peak $1,002.03</div></div>
-    <div class="kpi"><div class="lbl">Closed Trades</div><div class="val">0</div><div style="color:#94a3b8;font-size:11px">WR 0.0% · Realized $+0.00</div></div>
-    <div class="kpi"><div class="lbl">Live VIX / VIX3M</div><div class="val" style="color:#f59e0b">0.9532</div><div style="color:#94a3b8;font-size:11px">VIX 20.59 / 3M 21.60</div></div>
-    <div class="kpi"><div class="lbl">TLT 20d Gate</div><div class="val">-2.00%</div><div style="color:#94a3b8;font-size:11px">NSX short gate &lt; -2.0%</div></div>
+
+  <!-- BOTTOM DOCK: Classic MT5 Toolbox with Bottom Tabs -->
+  <div class="toolbox">
+    <div class="pane-hdr"><span>Toolbox — TF4-VTR-CHAMP Live Execution &amp; Risk</span><span>Total Stop Risk: -$130.00 ($10k: -$1,300)</span></div>
+
+    <div id="tTrade" class="tb-pane active">
+      <table>
+        <thead><tr><th>Symbol</th><th class="num">Ticket</th><th>Time</th><th>Type</th><th class="num">Volume (Lev)</th><th class="num">Price</th><th class="num">S / L</th><th class="num">T / P</th><th class="num">Live Price</th><th class="num">Swap</th><th class="num">Profit ($)</th></tr></thead>
+        <tbody><tr><td><b>GOLD</b> (GLD)</td><td class='num'>1001</td><td>2026-11-30</td><td><span class='tag-buy'>buy</span></td><td class='num'>1.00x ($1,002)</td><td class='num'>332.49</td><td class='num' style='color:#b45309'><b>310.93</b></td><td class='num' style='color:#0f766e'>Regime TP</td><td class='num'><b>330.84</b></td><td class='num'>-$0.00</td><td class='num' style='color:#c00000;font-weight:700'>-4.97</td></tr><tr><td><b>SILVER</b> (SLV)</td><td class='num'>1002</td><td>2026-11-30</td><td><span class='tag-buy'>buy</span></td><td class='num'>0.62x ($615)</td><td class='num'>38.83</td><td class='num' style='color:#b45309'><b>34.73</b></td><td class='num' style='color:#0f766e'>Regime TP</td><td class='num'><b>39.12</b></td><td class='num'>-$0.00</td><td class='num' style='color:#008000;font-weight:700'>+4.69</td></tr></tbody>
+      </table>
+      <div class="summary-bar">
+        <span>Balance: $999.60</span>
+        <span>Equity: $999.31</span>
+        <span>Idle Cash: $797.38</span>
+        <span>Margin Used: $202.21</span>
+        <span>Free Margin: $6,377</span>
+        <span style="margin-left:auto;color:#c00000">Floating P/L: $-0.28</span>
+      </div>
+    </div>
+
+    <div id="tSignals" class="tb-pane">
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">1. Last Signal &amp; Live Justification (Why Each Asset Is Buy / Sell / Flat)</div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Active Pos</th><th>Live Signal</th><th>Exact Justification &amp; Indicators</th><th>Next Flip / Exit Trigger</th></tr></thead>
+        <tbody><tr><td><b>SPX</b> (SPY)</td><td><span class='tag-flat'>FLAT</span></td><td><span class='tag-flat'>FLAT</span></td><td>Hedge-Stress (0.941): equity capital rotated to Metals. above 200d SMA ($733.9 → no Bear Short); 5d ret is +2.13% (needs < -2.0% for flush Long).<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>Px $737.69 · 5d +2.13% · 20d -1.92% · <50d ($755.9) · >200d ($733.9)</div></td><td class='muted'>Goes LONG if VIX/3M < 0.90 (or 5d < -2.0% > 200d); goes SHORT if < 200d & VIX > 20MA.</td></tr><tr><td><b>NSX</b> (QQQ)</td><td><span class='tag-flat'>FLAT</span></td><td><span class='tag-flat'>FLAT</span></td><td>Hedge-Stress (0.941): equity capital rotated to Metals. below 200d SMA ($684.3), but VIX (20.1) < 20MA (23.5) so fear is cooling (no Short); 5d ret is +2.18% (needs < -2.0% for flush Long).<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>Px $665.20 · 5d +2.18% · 20d -2.33% · <50d ($702.9) · <200d ($684.3)</div></td><td class='muted'>Goes LONG if VIX/3M < 0.90 (or 5d < -2.0% > 200d); goes SHORT if < 200d & VIX > 20MA.</td></tr><tr><td><b>GOLD</b> (GLD)</td><td><span class='tag-buy'>BUY</span></td><td><span class='tag-buy'>LONG</span></td><td>Hedge-Stress (0.941 in 0.90–1.00): Zero-Lag institutional bullion hedging surge (6.5% risk budget).<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>Px $330.84 · 5d -0.65% · 20d -8.52% · <50d ($367.0) · <200d ($401.9)</div></td><td class='muted'>Takes profit / exits immediately if VIX/3M closes < 0.90 (or SILVER flips SHORT if VIX/3M >= 1.00).</td></tr><tr><td><b>SILVER</b> (SLV)</td><td><span class='tag-buy'>BUY</span></td><td><span class='tag-buy'>LONG</span></td><td>Hedge-Stress (0.941 in 0.90–1.00): Zero-Lag institutional bullion hedging surge (6.5% risk budget).<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>Px $39.12 · 5d +0.55% · 20d -14.14% · <50d ($48.6) · <200d ($60.1)</div></td><td class='muted'>Takes profit / exits immediately if VIX/3M closes < 0.90 (or SILVER flips SHORT if VIX/3M >= 1.00).</td></tr></tbody>
+      </table>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">2. Current Positions — Exact Stop-Loss ($) &amp; Take-Profit ($)</div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Type</th><th class="num">Entry → Live</th><th class="num">Stop-Loss ($ Risk)</th><th class="num">Take-Profit ($ Value / Rule)</th><th>Auto-Exit Rule</th></tr></thead>
+        <tbody><tr><td><b>GOLD</b> (GLD)</td><td><span class='tag-buy'>BUY</span></td><td class='num'>332.49 → <b>330.84</b></td><td class='num' style='color:#c00000'><b>-$65.00</b> <span class='muted'>(@ 310.93, -6.5%)</span><div class='muted' style='font-size:10px'>Alpaca $10k scale: -$650</div></td><td class='num' style='color:#008000'><b>Uncapped Regime TP</b> <span class='muted'>(Now: $-4.97)</span><div class='muted' style='font-size:10px'>+1R: +$65.00 · +2R: +$130.00 ($10k: +$650 / +$1,300)</div></td><td>Takes profit / exits immediately if VIX/3M closes < 0.90 (or SILVER flips SHORT if VIX/3M >= 1.00).</td></tr><tr><td><b>SILVER</b> (SLV)</td><td><span class='tag-buy'>BUY</span></td><td class='num'>38.83 → <b>39.12</b></td><td class='num' style='color:#c00000'><b>-$65.00</b> <span class='muted'>(@ 34.73, -10.6%)</span><div class='muted' style='font-size:10px'>Alpaca $10k scale: -$650</div></td><td class='num' style='color:#008000'><b>Uncapped Regime TP</b> <span class='muted'>(Now: $+4.69)</span><div class='muted' style='font-size:10px'>+1R: +$65.00 · +2R: +$130.00 ($10k: +$650 / +$1,300)</div></td><td>Takes profit / exits immediately if VIX/3M closes < 0.90 (or SILVER flips SHORT if VIX/3M >= 1.00).</td></tr><tr><td><b>SPX</b> (SPY)</td><td><span class='tag-flat'>FLAT</span></td><td class='num'>—</td><td class='num muted'>$0.00</td><td class='num muted'>$0.00</td><td class='muted'>Goes LONG if VIX/3M < 0.90 (or 5d < -2.0% > 200d); goes SHORT if < 200d & VIX > 20MA.</td></tr><tr><td><b>NSX</b> (QQQ)</td><td><span class='tag-flat'>FLAT</span></td><td class='num'>—</td><td class='num muted'>$0.00</td><td class='num muted'>$0.00</td><td class='muted'>Goes LONG if VIX/3M < 0.90 (or 5d < -2.0% > 200d); goes SHORT if < 200d & VIX > 20MA.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div id="tHistory" class="tb-pane">
+      <table>
+        <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Open Date</th><th>Close Date</th><th class="num">Open Px</th><th class="num">Close Px</th><th class="num">Profit (ROI)</th><th>Comment</th></tr></thead>
+        <tbody><tr><td colspan='9' style='text-align:center;color:#666;padding:12px'>No closed deals in Account History yet — active trades are open in the Trade tab.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div id="tJournal" class="tb-pane">
+      <table>
+        <thead><tr><th>Execution &amp; Signal Journal (Newest First)</th></tr></thead>
+        <tbody><tr><td style='font-family:Consolas,monospace;font-size:11px'>[2026-11-30] OPEN LONG SILVER (SLV) @ $38.83 | $615.47 (0.62x) | Stop $34.73</td></tr><tr><td style='font-family:Consolas,monospace;font-size:11px'>[2026-11-30] OPEN LONG GOLD (GLD) @ $332.49 | $1,002.24 (1.00x) | Stop $310.93</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="mt5-tabs">
+      <button class="mt5-tab active" onclick="mtTab('tTrade',this)">Trade (2)</button>
+      <button class="mt5-tab" onclick="mtTab('tSignals',this)">Signals, Justification &amp; TP/SL ($)</button>
+      <button class="mt5-tab" onclick="mtTab('tHistory',this)">History (0)</button>
+      <button class="mt5-tab" onclick="mtTab('tJournal',this)">Journal</button>
+    </div>
   </div>
-  <div class="card"><h2>Live Open Positions (1.00x Kelly Champion)</h2>
-    <table><thead><tr><th>Asset</th><th>Side</th><th>Entry</th><th>Entry Px</th><th>Live Px</th><th>3xADR Stop</th><th>Notional (Lev)</th><th>Live uPnL</th><th>Reason</th></tr></thead>
-    <tbody><tr><td><b>SPX</b> (SPY)</td><td style='color:#64748b'>FLAT</td><td>—</td><td>—</td><td>—</td><td>—</td><td>$0.00</td><td>$0.00</td><td style='color:#64748b'>Waiting for regime signal</td></tr><tr><td><b>NSX</b> (QQQ)</td><td style='color:#64748b'>FLAT</td><td>—</td><td>—</td><td>—</td><td>—</td><td>$0.00</td><td>$0.00</td><td style='color:#64748b'>Waiting for regime signal</td></tr><tr><td><b>GOLD</b> (GLD)</td><td style='color:#22c55e;font-weight:700'>LONG</td><td>2026-11-30</td><td>$332.49</td><td>$331.27</td><td style='color:#f59e0b'>$310.93</td><td>$1,002.24 (1.00x)</td><td style='color:#ef4444;font-weight:700'>$-3.68</td><td style='color:#94a3b8'>Hedge-Stress Zero-Lag Metal Surge</td></tr><tr><td><b>SILVER</b> (SLV)</td><td style='color:#22c55e;font-weight:700'>LONG</td><td>2026-11-30</td><td>$38.83</td><td>$39.10</td><td style='color:#f59e0b'>$34.73</td><td>$615.47 (0.62x)</td><td style='color:#22c55e;font-weight:700'>$+4.26</td><td style='color:#94a3b8'>Hedge-Stress Zero-Lag Metal Surge</td></tr></tbody></table>
-  </div>
-  <div class="card"><h2>$1,000 Paper Equity Curve</h2><div style='color:#64748b;font-size:12px;padding:18px;text-align:center'>Equity curve plots automatically starting Day 2!</div></div>
-  <div class="card"><h2>Closed Trade Log (Latest 30)</h2>
-    <table><thead><tr><th>ID</th><th>Asset</th><th>Side</th><th>Dates</th><th>Entry → Exit</th><th>Net P&amp;L (ROI)</th><th>Exit Reason</th></tr></thead>
-    <tbody><tr><td colspan='7' style='text-align:center;color:#64748b;padding:18px'>No closed trades yet — live positions & server-side stops are active!</td></tr></tbody></table>
+
+  <div class="statusbar">
+    <span class="sb-cell">● Connected (Cloud Autopilot · cron-job.org)</span>
+    <span class="sb-cell">Schedule: Mon–Fri 17:35–00:35 TRT (NY Close Signal @ 00:35 TRT)</span>
+    <span class="sb-cell">Server-Side Alpaca GTC Stops: ARMED</span>
   </div>
 </div>
 <script>
+function mtTab(id, btn){
+  document.querySelectorAll('.tb-pane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.mt5-tab').forEach(b=>b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+}
 (function(){
-  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("2026-12-01T15:29:12Z")) / 60000));
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("2026-12-01T15:48:54Z")) / 60000));
   const txt = mins < 60 ? `(${mins}m ago)` : `(${Math.floor(mins/60)}h ${mins%60}m ago)`;
   const el = document.getElementById("ageBadge");
   if (el) el.textContent = txt;
