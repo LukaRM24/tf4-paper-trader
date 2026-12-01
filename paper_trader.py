@@ -329,7 +329,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
         Last Update (Türkiye): <b style="color:#f8fafc">{tr_now_str}</b> <span id="ageBadge" style="color:#38bdf8;font-weight:600"></span> · ({ny_now_str}) · Signal Close: <b>{st.get('last_date','—')}</b>
       </div>
       <div style="color:#64748b;font-size:11px;margin-top:2px">
-        Auto-Schedule: Mon–Fri <b>17:35–01:05 TRT</b> (US Market Hours · daily close signal at 00:30 TRT)
+        Auto-Schedule: Mon–Fri <b>17:17–01:47 TRT</b> (~every 30m during US Market · daily close signal after 00:10 TRT)
       </div>
     </div>
     <div><span class="pill" style="background:{rc}22;color:{rc};border:1px solid {rc}">LIVE VIX/VIX3M: {macro['vix_ratio']:.4f} · {macro['regime']}</span></div>

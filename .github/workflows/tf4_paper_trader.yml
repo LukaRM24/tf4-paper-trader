@@ -2,13 +2,10 @@ name: TF4-VTR-CHAMP Cloud Paper Trader
 
 on:
   schedule:
-    # Hourly live refresh during US market hours + daily NY close signal (Mon-Fri):
-    #   14:35 UTC (09:35 EST open bell) -> finishes any flip + arms GTC stops
-    #   15:30–20:30 UTC (hourly live US session) -> refreshes live prices, Alpaca balance & dashboard
-    #   21:30 UTC (16:30 EST NY close) -> evaluates exact daily TF4-VTR-CHAMP close signals!
-    - cron: '35 14 * * 1-5'
-    - cron: '30 15-21 * * 1-5'
-    - cron: '05 22 * * 1-5'
+    # Off-peak minutes (:17 and :47) avoid GitHub's congested :00/:30 cron queue!
+    # Runs ~every 30 mins Mon-Fri 14:17–22:47 UTC (17:17–01:47 TRT, full US session + close)
+    # Public repo = UNLIMITED free GitHub Actions minutes!
+    - cron: '17,47 14-22 * * 1-5'
   workflow_dispatch:
 
 permissions:
