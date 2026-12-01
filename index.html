@@ -19,11 +19,16 @@
   <div class="hdr">
     <div>
       <h1 style="margin:0;font-size:19px">TF4-VTR-CHAMP · Live Cloud Paper Portfolio</h1>
-      <div style="color:#94a3b8;font-size:12px;margin-top:4px">Live Refresh: <b>2026-12-01 02:51 NY</b> · Last Signal Close: <b>2026-11-30</b> · Hourly US Market Sync</div>
+      <div style="color:#94a3b8;font-size:12px;margin-top:4px">
+        Last Update (Türkiye): <b style="color:#f8fafc">2026-12-01 15:08 TRT</b> <span id="ageBadge" style="color:#38bdf8;font-weight:600"></span> · (07:08 NY) · Signal Close: <b>2026-11-30</b>
+      </div>
+      <div style="color:#64748b;font-size:11px;margin-top:2px">
+        Auto-Schedule: Mon–Fri <b>17:35–01:05 TRT</b> (US Market Hours · daily close signal at 00:30 TRT)
+      </div>
     </div>
     <div><span class="pill" style="background:#f59e0b22;color:#f59e0b;border:1px solid #f59e0b">LIVE VIX/VIX3M: 0.9704 · HEDGE_STRESS</span></div>
   </div>
-  <div class='card' style='border-color:#22c55e55'><h2>Live Alpaca Paper Broker Sync (Server-Side GTC Stops Armed)</h2><div style='display:flex;gap:28px;flex-wrap:wrap;font-size:13px'><div><span style='color:#94a3b8'>Alpaca Equity:</span> <b style='font-size:16px'>$100,402.69</b></div><div><span style='color:#94a3b8'>Today P&amp;L:</span> <b style='color:#22c55e;font-size:16px'>$+402.69 (+0.40%)</b></div><div><span style='color:#94a3b8'>Buying Power:</span> <b>$382,033.20</b></div><div><span style='color:#94a3b8'>Status:</span> <b style='color:#22c55e'>LIVE HOURLY SYNC</b></div></div></div>
+  <div class='card' style='border-color:#22c55e55'><h2>Live Alpaca Paper Broker Sync (Server-Side GTC Stops Armed)</h2><div style='display:flex;gap:28px;flex-wrap:wrap;font-size:13px'><div><span style='color:#94a3b8'>Alpaca Equity:</span> <b style='font-size:16px'>$100,488.25</b></div><div><span style='color:#94a3b8'>Today P&amp;L:</span> <b style='color:#22c55e;font-size:16px'>$+269.52 (+0.27%)</b></div><div><span style='color:#94a3b8'>Buying Power:</span> <b>$382,269.13</b></div><div><span style='color:#94a3b8'>Status:</span> <b style='color:#22c55e'>LIVE HOURLY SYNC</b></div></div></div>
   <div class="kpis">
     <div class="kpi"><div class="lbl">$1k Ledger Equity</div><div class="val" style="color:#ef4444">$998.11</div><div style="color:#94a3b8;font-size:11px">-0.19% since $1,000</div></div>
     <div class="kpi"><div class="lbl">Drawdown</div><div class="val" style="color:#e2e8f0">-0.39%</div><div style="color:#94a3b8;font-size:11px">Peak $1,002.03</div></div>
@@ -40,4 +45,13 @@
     <table><thead><tr><th>ID</th><th>Asset</th><th>Side</th><th>Dates</th><th>Entry → Exit</th><th>Net P&amp;L (ROI)</th><th>Exit Reason</th></tr></thead>
     <tbody><tr><td colspan='7' style='text-align:center;color:#64748b;padding:18px'>No closed trades yet — live positions & server-side stops are active!</td></tr></tbody></table>
   </div>
-</div></body></html>
+</div>
+<script>
+(function(){
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("2026-12-01T12:08:43Z")) / 60000));
+  const txt = mins < 60 ? `(${mins}m ago)` : `(${Math.floor(mins/60)}h ${mins%60}m ago)`;
+  const el = document.getElementById("ageBadge");
+  if (el) el.textContent = txt;
+})();
+</script>
+</body></html>
