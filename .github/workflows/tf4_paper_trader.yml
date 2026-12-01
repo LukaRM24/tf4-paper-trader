@@ -8,6 +8,7 @@ on:
     #   21:30 UTC (16:30 EST NY close) -> evaluates exact daily TF4-VTR-CHAMP close signals!
     - cron: '35 14 * * 1-5'
     - cron: '30 15-21 * * 1-5'
+    - cron: '05 22 * * 1-5'
   workflow_dispatch:
 
 permissions:

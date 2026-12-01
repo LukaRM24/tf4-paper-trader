@@ -41,6 +41,7 @@ ONE_WAY_COST = 0.00025   # 1.5 bps comm + 1.0 bps spread
 STOP_SLIP = 0.00015      # extra 1.5 bps stop slippage
 ANN_ROLL = 0.005         # 0.5%/yr institutional roll drag
 NY_TZ = ZoneInfo("America/New_York")
+TR_TZ = ZoneInfo("Europe/Istanbul")
 
 
 def fetch_yahoo_daily(symbol: str, range_str: str = "2y") -> pd.DataFrame:
@@ -298,7 +299,10 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
     wr = (st["wins"] / st["total_trades"] * 100.0) if st["total_trades"] > 0 else 0.0
     dd = (st["equity"] / st["peak_equity"] - 1.0) * 100.0
     rc = "#ef4444" if macro["vix_ratio"] >= 1.0 else ("#f59e0b" if macro["vix_ratio"] >= 0.90 else "#14b8a6")
-    ny_now_str = datetime.now(NY_TZ).strftime("%Y-%m-%d %H:%M NY")
+    now_utc = datetime.now(timezone.utc)
+    tr_now_str = now_utc.astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
+    ny_now_str = now_utc.astimezone(NY_TZ).strftime("%H:%M NY")
+    iso_utc = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     html = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -321,7 +325,12 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
   <div class="hdr">
     <div>
       <h1 style="margin:0;font-size:19px">TF4-VTR-CHAMP · Live Cloud Paper Portfolio</h1>
-      <div style="color:#94a3b8;font-size:12px;margin-top:4px">Live Refresh: <b>{ny_now_str}</b> · Last Signal Close: <b>{st.get('last_date','—')}</b> · Hourly US Market Sync</div>
+      <div style="color:#94a3b8;font-size:12px;margin-top:4px">
+        Last Update (Türkiye): <b style="color:#f8fafc">{tr_now_str}</b> <span id="ageBadge" style="color:#38bdf8;font-weight:600"></span> · ({ny_now_str}) · Signal Close: <b>{st.get('last_date','—')}</b>
+      </div>
+      <div style="color:#64748b;font-size:11px;margin-top:2px">
+        Auto-Schedule: Mon–Fri <b>17:35–01:05 TRT</b> (US Market Hours · daily close signal at 00:30 TRT)
+      </div>
     </div>
     <div><span class="pill" style="background:{rc}22;color:{rc};border:1px solid {rc}">LIVE VIX/VIX3M: {macro['vix_ratio']:.4f} · {macro['regime']}</span></div>
   </div>
@@ -342,7 +351,16 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None):
     <table><thead><tr><th>ID</th><th>Asset</th><th>Side</th><th>Dates</th><th>Entry → Exit</th><th>Net P&amp;L (ROI)</th><th>Exit Reason</th></tr></thead>
     <tbody>{tr_rows}</tbody></table>
   </div>
-</div></body></html>"""
+</div>
+<script>
+(function(){{
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("{iso_utc}")) / 60000));
+  const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
+  const el = document.getElementById("ageBadge");
+  if (el) el.textContent = txt;
+}})();
+</script>
+</body></html>"""
     for path in (DASH_HTML, INDEX_HTML):
         with open(path, "w", encoding="utf-8") as f:
             f.write(html)
