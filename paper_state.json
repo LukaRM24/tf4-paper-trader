@@ -2,8 +2,8 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 999.5734126848107,
-  "equity": 996.964110823517,
-  "peak_equity": 1002.0345232288552,
+  "equity": 1015.5639221216095,
+  "peak_equity": 1015.5639221216095,
   "last_date": "2026-12-01",
   "cur_state": {
     "SPX": 0,
@@ -13,14 +13,14 @@
   },
   "positions": {
     "GOLD": {
-      "proxy": "GLD",
+      "proxy": "GC",
       "side": 1,
       "entry_date": "2026-11-30",
-      "entry_px": 332.489990234375,
-      "last_px": 330.6199951171875,
-      "last_upnl": -5.636816819809086,
-      "stop_px": 310.926457747381,
-      "qty": 3.0143484162070653,
+      "entry_px": 3665.800048828125,
+      "last_px": 3663.6,
+      "last_upnl": -0.6014999165780676,
+      "stop_px": 3428.055753464502,
+      "qty": 0.27340298491950893,
       "notional": 1002.240675467691,
       "lev": 1.002240675467691,
       "entry_fee": 0.25056016886692273,
@@ -28,14 +28,14 @@
       "reason": "Hedge-Stress Zero-Lag Metal Surge"
     },
     "SILVER": {
-      "proxy": "SLV",
+      "proxy": "SI",
       "side": 1,
       "entry_date": "2026-11-30",
-      "entry_px": 38.82899856567383,
-      "last_px": 39.02000045776367,
-      "last_upnl": 3.0275149585153183,
-      "stop_px": 34.728235016704225,
-      "qty": 15.850706636409818,
+      "entry_px": 42.917999267578125,
+      "last_px": 44.075,
+      "last_upnl": 16.592009353376888,
+      "stop_px": 38.38539287821903,
+      "qty": 14.340534874723772,
       "notional": 615.4670652500735,
       "lev": 0.6154670652500734,
       "entry_fee": 0.15386676631251836,
@@ -49,6 +49,8 @@
   "total_fees": 0.42658731518927345,
   "history_events": [
     "[2026-11-30] OPEN LONG GOLD (GLD) @ $332.49 | $1,002.24 (1.00x) | Stop $310.93",
-    "[2026-11-30] OPEN LONG SILVER (SLV) @ $38.83 | $615.47 (0.62x) | Stop $34.73"
+    "[2026-11-30] OPEN LONG SILVER (SLV) @ $38.83 | $615.47 (0.62x) | Stop $34.73",
+    "[2026-12-02] MIGRATED GOLD feed GLD -> GC=F (24/5) @ $3665.80 | Stop $3428.06",
+    "[2026-12-02] MIGRATED SILVER feed SLV -> SI=F (24/5) @ $42.92 | Stop $38.39"
   ]
 }

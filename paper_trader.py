@@ -13,6 +13,7 @@ Upgrade Highlights:
   4. Reg-T Overnight Margin Guard (1.85x total cap) + Flip-Safe Reconciliation.
 """
 import argparse
+import html as html_lib
 import json
 import os
 import time
@@ -33,9 +34,17 @@ INDEX_HTML = os.path.join(PAPER_DIR, "index.html")
 
 YAHOO_SYMBOLS = {
     "VIX": "^VIX", "VIX3M": "^VIX3M",
-    "SPY": "SPY", "QQQ": "QQQ", "GLD": "GLD", "SLV": "SLV", "TLT": "TLT",
+    "SPY": "SPY", "QQQ": "QQQ",
+    "GC": "GC=F", "SI": "SI=F",
+    "GLD": "GLD", "SLV": "SLV",
+    "TLT": "TLT",
 }
-ASSET_TO_PROXY = {"SPX": "SPY", "NSX": "QQQ", "GOLD": "GLD", "SILVER": "SLV"}
+# Ledger & 24/5 Metals: GOLD/SILVER track true 24/5 COMEX Futures (GC=F, SI=F);
+# Equities (SPX/NSX) stay tied to US session ETFs (SPY, QQQ).
+ASSET_TO_PROXY = {"SPX": "SPY", "NSX": "QQQ", "GOLD": "GC", "SILVER": "SI"}
+ALPACA_PROXY = {"SPX": "SPY", "NSX": "QQQ", "GOLD": "GLD", "SILVER": "SLV"}
+DISPLAY_TICKER = {"SPX": "SPY·US", "NSX": "QQQ·US", "GOLD": "GC=F·24/5", "SILVER": "SI=F·24/5"}
+METALS_245 = ("GOLD", "SILVER")
 MIN_NOTIONAL = {"SPX": 50.0, "NSX": 50.0, "GOLD": 20.0, "SILVER": 20.0}
 
 ONE_WAY_COST = 0.00025   # 1.5 bps comm + 1.0 bps spread
@@ -56,6 +65,28 @@ def fetch_yahoo_daily(symbol: str, range_str: str = "2y") -> pd.DataFrame:
     dt = pd.to_datetime(ts, unit="s", utc=True).tz_convert("America/New_York").normalize().tz_localize(None)
     df = pd.DataFrame({"o": q["open"], "h": q["high"], "l": q["low"], "c": q["close"]}, index=dt)
     return df[~df.index.duplicated(keep="last")].dropna()
+
+
+def fetch_yahoo_live_quote(symbol: str, fallback_px: float) -> tuple[float, float, float]:
+    """Fetch true live 24/5 (or regular-session) quote + recent 5m high/low for intrabar stops."""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=5m&range=2d&includePrePost=false"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        res = data["chart"]["result"][0]
+        meta = res.get("meta", {})
+        rmp = meta.get("regularMarketPrice")
+        q = res["indicators"]["quote"][0]
+        closes = [float(x) for x in q.get("close", []) if x is not None]
+        highs = [float(x) for x in q.get("high", [])[-12:] if x is not None]
+        lows = [float(x) for x in q.get("low", [])[-12:] if x is not None]
+        px = float(rmp) if rmp is not None else (closes[-1] if closes else fallback_px)
+        hi = max(highs + [px]) if highs else px
+        lo = min(lows + [px]) if lows else px
+        return px, hi, lo
+    except Exception:
+        return fallback_px, fallback_px, fallback_px
 
 
 def load_state() -> dict:
@@ -125,7 +156,7 @@ def sync_alpaca_paper(asset: str, side_int: int, target_lev: float, px_now: floa
     Uses a $10,000 base allocation (exact 10x your $1,000 ledger, capped at actual Alpaca equity)
     so ETF shorting meets the $2,000 Reg-T floor without using $100,000.
     """
-    sym = ASSET_TO_PROXY[asset]
+    sym = ALPACA_PROXY[asset]
     ac_code, ac_data = alpaca_req("GET", "/account")
     if ac_code != 200 or not isinstance(ac_data, dict):
         return f"Alpaca auth/account error: HTTP {ac_code}", None
@@ -236,22 +267,36 @@ def send_discord_alert(msg: str):
 
 def append_intraday_csv(ts_trt: str, equity: float, vix_ratio: float):
     cols = ["ts_trt", "equity", "vix_ratio"]
+    eq_r = round(equity, 2)
+    vr_r = round(vix_ratio, 4)
     if os.path.exists(INTRADAY_CSV):
         df = pd.read_csv(INTRADAY_CSV)
-        df = pd.concat([df, pd.DataFrame([{"ts_trt": ts_trt, "equity": round(equity, 2), "vix_ratio": round(vix_ratio, 4)}])], ignore_index=True)
+        # Avoid spamming identical flat bars when all markets are closed (e.g., weekends)
+        if len(df) >= 2:
+            last_eq = round(float(df["equity"].iloc[-1]), 2)
+            last_vr = round(float(df["vix_ratio"].iloc[-1]), 4)
+            prev_eq = round(float(df["equity"].iloc[-2]), 2)
+            prev_vr = round(float(df["vix_ratio"].iloc[-2]), 4)
+            if last_eq == eq_r and last_vr == vr_r and prev_eq == eq_r and prev_vr == vr_r:
+                df.iloc[-1, df.columns.get_loc("ts_trt")] = ts_trt
+                df[cols].to_csv(INTRADAY_CSV, index=False)
+                return
+        df = pd.concat([df, pd.DataFrame([{"ts_trt": ts_trt, "equity": eq_r, "vix_ratio": vr_r}])], ignore_index=True)
         df = df.tail(300)
     else:
         df = pd.DataFrame([
             {"ts_trt": "2026-11-30 19:26 TRT", "equity": 1000.00, "vix_ratio": 0.9816},
-            {"ts_trt": ts_trt, "equity": round(equity, 2), "vix_ratio": round(vix_ratio, 4)},
+            {"ts_trt": ts_trt, "equity": eq_r, "vix_ratio": vr_r},
         ])
     df[cols].to_csv(INTRADAY_CSV, index=False)
 
 
-def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i: int) -> dict:
+def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i: int, live_px_map: dict = None, live_vix_val: float = None) -> dict:
     """Compute exact live condition checklist & plain-English justification for all 4 sleeves."""
-    vr = float(vix_s.iloc[last_i] / vix3m_s.iloc[last_i])
-    vix_val = float(vix_s.iloc[last_i])
+    live_px_map = live_px_map or {}
+    vix_val = float(live_vix_val) if live_vix_val is not None else float(vix_s.iloc[last_i])
+    vix3m_val = float(vix3m_s.iloc[last_i])
+    vr = vix_val / vix3m_val
     v20_val = float(vix20_s.iloc[last_i])
     tlt_20d = float(tlt20_s.iloc[last_i])
     qqq_c = aligned["QQQ"]["c"]
@@ -260,11 +305,11 @@ def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i:
     out = {}
     for asset, proxy in ASSET_TO_PROXY.items():
         c = aligned[proxy]["c"].iloc[: last_i + 1]
-        px = float(c.iloc[-1])
+        px = float(live_px_map.get(asset, c.iloc[-1]))
         s50 = float(c.rolling(50, min_periods=50).mean().iloc[-1])
         s200 = float(c.rolling(200, min_periods=100).mean().iloc[-1])
-        m5 = float(c.iloc[-1] / c.iloc[-6] - 1.0)
-        m20 = float(c.iloc[-1] / c.iloc[-21] - 1.0)
+        m5 = float(px / c.iloc[-6] - 1.0)
+        m20 = float(px / c.iloc[-21] - 1.0)
         gt50 = px > s50
         gt200 = px > s200
 
@@ -379,7 +424,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
                 m5_s = part.replace("5d ", "").strip()
         m5_col = "#008000" if m5_s.startswith("+") else ("#c00000" if m5_s.startswith("-") else "#555")
         mw_rows += (
-            f"<tr><td><b>{a}</b> <span class='muted'>({ASSET_TO_PROXY[a]})</span></td>"
+            f"<tr><td><b>{a}</b> <span class='muted'>({DISPLAY_TICKER[a]})</span></td>"
             f"<td class='num'><b>{px_str}</b></td><td class='num' style='color:{m5_col}'>{m5_s}</td><td>{badge}</td></tr>"
         )
 
@@ -392,6 +437,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     for a in ("GOLD", "SILVER", "SPX", "NSX"):
         p = st["positions"].get(a)
         d = live_diag.get(a, {})
+        nxt_esc = html_lib.escape(str(d.get("next_trigger", "Exits on VIX/VIX3M regime flip")))
         if p:
             s_lbl = "buy" if p["side"] > 0 else "sell"
             s_cls = "tag-buy" if p["side"] > 0 else "tag-sell"
@@ -403,27 +449,27 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
             sl_pct = abs(p["entry_px"] - p["stop_px"]) / p["entry_px"] * 100.0
             roll_p = float(p.get("roll_accrued", 0.0))
             trade_rows += (
-                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td class='num'>{tkt}</td><td>{p['entry_date']}</td>"
+                f"<tr><td><b>{a}</b> ({DISPLAY_TICKER[a]})</td><td class='num'>{tkt}</td><td>{p['entry_date']}</td>"
                 f"<td><span class='{s_cls}'>{s_lbl}</span></td><td class='num'>{p['lev']:.2f}x (${p['notional']:,.0f})</td>"
                 f"<td class='num'>{p['entry_px']:.2f}</td><td class='num' style='color:#b45309'><b>{p['stop_px']:.2f}</b></td>"
                 f"<td class='num' style='color:#0f766e'>Regime TP</td><td class='num'><b>{p.get('last_px', p['entry_px']):.2f}</b></td>"
                 f"<td class='num'>-${roll_p:.2f}</td><td class='num' style='color:{u_col};font-weight:700'>{upnl:+,.2f}</td></tr>"
             )
             risk_rows += (
-                f"<tr><td><b>{a}</b> ({p['proxy']})</td><td><span class='{s_cls}'>{s_lbl.upper()}</span></td>"
+                f"<tr><td><b>{a}</b> ({DISPLAY_TICKER[a]})</td><td><span class='{s_cls}'>{s_lbl.upper()}</span></td>"
                 f"<td class='num'>{p['entry_px']:.2f} → <b>{p.get('last_px', p['entry_px']):.2f}</b></td>"
                 f"<td class='num' style='color:#c00000'><b>-${sl_usd_1k:,.2f}</b> <span class='muted'>(@ {p['stop_px']:.2f}, -{sl_pct:.1f}%)</span>"
-                f"<div class='muted' style='font-size:10px'>Alpaca $10k scale: -${sl_usd_1k*10:,.0f}</div></td>"
+                f"<div class='muted' style='font-size:10px'>Alpaca $10k scale ({ALPACA_PROXY[a]}): -${sl_usd_1k*10:,.0f}</div></td>"
                 f"<td class='num' style='color:#008000'><b>Uncapped Regime TP</b> <span class='muted'>(Now: ${upnl:+,.2f})</span>"
                 f"<div class='muted' style='font-size:10px'>+1R: +${sl_usd_1k:,.2f} · +2R: +${sl_usd_1k*2:,.2f} ($10k: +${sl_usd_1k*10:,.0f} / +${sl_usd_1k*20:,.0f})</div></td>"
-                f"<td>{d.get('next_trigger', 'Exits on VIX/VIX3M regime flip')}</td></tr>"
+                f"<td>{nxt_esc}</td></tr>"
             )
             tkt += 1
         else:
             risk_rows += (
-                f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td><td><span class='tag-flat'>FLAT</span></td>"
+                f"<tr><td><b>{a}</b> ({DISPLAY_TICKER[a]})</td><td><span class='tag-flat'>FLAT</span></td>"
                 f"<td class='num'>—</td><td class='num muted'>$0.00</td><td class='num muted'>$0.00</td>"
-                f"<td class='muted'>{d.get('next_trigger', '—')}</td></tr>"
+                f"<td class='muted'>{nxt_esc}</td></tr>"
             )
 
     if not trade_rows:
@@ -437,12 +483,15 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
         ac_cls = "tag-buy" if active_lbl == "BUY" else ("tag-sell" if active_lbl == "SELL" else "tag-flat")
         lv_sig = d.get("live_sig", "FLAT")
         lv_cls = "tag-buy" if lv_sig == "LONG" else ("tag-sell" if lv_sig == "SHORT" else "tag-flat")
+        just_esc = html_lib.escape(str(d.get("justification", "—")))
+        met_esc = html_lib.escape(str(d.get("metrics", "")))
+        nxt_esc = html_lib.escape(str(d.get("next_trigger", "—")))
         sig_rows += (
-            f"<tr><td><b>{a}</b> ({ASSET_TO_PROXY[a]})</td>"
+            f"<tr><td><b>{a}</b> ({DISPLAY_TICKER[a]})</td>"
             f"<td><span class='{ac_cls}'>{active_lbl}</span></td>"
             f"<td><span class='{lv_cls}'>{lv_sig}</span></td>"
-            f"<td>{d.get('justification', '—')}<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>{d.get('metrics', '')}</div></td>"
-            f"<td class='muted'>{d.get('next_trigger', '—')}</td></tr>"
+            f"<td>{just_esc}<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>{met_esc}</div></td>"
+            f"<td class='muted'>{nxt_esc}</td></tr>"
         )
 
     tr_rows = ""
@@ -701,7 +750,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
 
   <div class="statusbar">
     <span class="sb-cell">● Connected (Cloud Autopilot · cron-job.org)</span>
-    <span class="sb-cell">Schedule: Mon–Fri 17:35–00:35 TRT (NY Close Signal @ 00:35 TRT)</span>
+    <span class="sb-cell">Metals: 24/5 Live COMEX (GC=F, SI=F) · Equities: US Hours (SPY, QQQ) · Signal @ 00:35 TRT</span>
     <span class="sb-cell">Server-Side Alpaca GTC Stops: ARMED</span>
   </div>
 </div>
@@ -726,10 +775,10 @@ function mtTab(id, btn){{
 
 
 def run_paper_step(use_alpaca: bool = False):
-    print("Fetching live Yahoo Finance feeds (^VIX, ^VIX3M, SPY, QQQ, GLD, SLV, TLT)...")
+    print("Fetching live Yahoo Finance feeds (^VIX, ^VIX3M, SPY, QQQ, GC=F [24/5], SI=F [24/5], GLD, SLV, TLT)...")
     feeds = {k: fetch_yahoo_daily(sym, "2y") for k, sym in YAHOO_SYMBOLS.items()}
     common_idx = feeds["SPY"].index
-    for k in ("QQQ", "GLD", "SLV", "TLT", "VIX", "VIX3M"):
+    for k in ("QQQ", "GC", "SI", "TLT", "VIX", "VIX3M"):
         common_idx = common_idx.intersection(feeds[k].index)
     common_idx = common_idx.sort_values()
 
@@ -751,12 +800,30 @@ def run_paper_step(use_alpaca: bool = False):
 
     st = load_state()
     last_dt = pd.Timestamp(st["last_date"]) if st["last_date"] else None
+    # Anti-Yahoo-overnight-glitch guard: never regress to a stale date older than st["last_date"]
+    if last_dt is not None and common_idx[-1] < last_dt:
+        print(f"[SKIP] Yahoo returned stale daily feed ({common_idx[-1].strftime('%Y-%m-%d')} < {st['last_date']}). Preserving current state.")
+        return
+
+    all_events = []
+    # Seamless one-time migration of open GOLD/SILVER positions from US-hours GLD/SLV to 24/5 COMEX GC=F/SI=F
+    for asset, old_p, new_p in (("GOLD", "GLD", "GC"), ("SILVER", "SLV", "SI")):
+        pos = st["positions"].get(asset)
+        if pos and pos.get("proxy") == old_p:
+            ent_dt = pd.Timestamp(pos["entry_date"])
+            f_df = feeds[new_p]
+            match_px = float(f_df.loc[ent_dt, "c"]) if ent_dt in f_df.index else float(f_df.loc[f_df.index <= ent_dt, "c"].iloc[-1])
+            stop_pct = abs(pos["entry_px"] - pos["stop_px"]) / max(pos["entry_px"], 1e-6)
+            pos["proxy"] = new_p
+            pos["entry_px"] = match_px
+            pos["qty"] = pos["notional"] / match_px
+            pos["stop_px"] = match_px * (1.0 - stop_pct) if pos["side"] > 0 else match_px * (1.0 + stop_pct)
+            all_events.append(f"[{now_ny.strftime('%Y-%m-%d')}] MIGRATED {asset} feed {old_p} -> {YAHOO_SYMBOLS[new_p]} (24/5) @ ${match_px:.2f} | Stop ${pos['stop_px']:.2f}")
+
     if last_dt is None:
         todo_positions = [closed_positions[-1]] if closed_positions else [len(common_idx) - 1]
     else:
         todo_positions = [i for i in closed_positions if common_idx[i] > last_dt]
-
-    all_events = []
 
     for idx_i in todo_positions:
         asof_dt = common_idx[idx_i]
@@ -923,18 +990,69 @@ def run_paper_step(use_alpaca: bool = False):
             "vix": round(vix_val, 2), "vix3m": round(vix3m_val, 2), "vix_ratio": round(vr, 4), "regime": regime,
         })
 
-    # Live Intraday Mark-to-Market Refresh (ALWAYS uses latest live Yahoo quote for dashboard!)
+    # Live Mark-to-Market Refresh:
+    # - GOLD & SILVER use TRUE 24/5 live COMEX futures quotes (GC=F, SI=F) + 24/5 intrabar stop monitoring!
+    # - SPX & NSX stay tied to US session ETF quotes (SPY, QQQ).
+    # - VIX uses live global quote vs latest VIX3M.
     last_i = len(common_idx) - 1
-    vr_live = float(vix_s.iloc[last_i] / vix3m_s.iloc[last_i])
+    vix_live, _, _ = fetch_yahoo_live_quote("^VIX", float(vix_s.iloc[last_i]))
+    vix3m_live = float(vix3m_s.iloc[last_i])
+    vr_live = vix_live / vix3m_live
     reg_live = "DEEP_CONTANGO" if vr_live < 0.90 else ("HEDGE_STRESS" if vr_live < 1.00 else "PANIC_BACKWARDATION")
     macro_live = {
         "asof_date": common_idx[last_i].strftime("%Y-%m-%d"),
-        "vix": float(vix_s.iloc[last_i]), "vix3m": float(vix3m_s.iloc[last_i]),
+        "vix": vix_live, "vix3m": vix3m_live,
         "vix_ratio": vr_live, "tlt_20d": float(tlt20_s.iloc[last_i]), "regime": reg_live,
     }
+
+    live_px_map = {}
+    live_hl_map = {}
+    for asset, proxy in ASSET_TO_PROXY.items():
+        base_px = float(feeds[proxy]["c"].iloc[-1])
+        if asset in METALS_245:
+            lpx, lhi, llo = fetch_yahoo_live_quote(YAHOO_SYMBOLS[proxy], base_px)
+        else:
+            # Equities tied strictly to US market session
+            lpx, lhi, llo = fetch_yahoo_live_quote(YAHOO_SYMBOLS[proxy], float(aligned[proxy]["c"].iloc[last_i]))
+        live_px_map[asset] = lpx
+        live_hl_map[asset] = (lhi, llo)
+
+    # 24/5 Live Intrabar Stop-Loss Check for GOLD & SILVER (monitors Asia/London/NY continuously!)
+    now_str = now_ny.strftime("%Y-%m-%d")
+    for asset in list(st["positions"].keys()):
+        if asset not in METALS_245:
+            continue
+        pos = st["positions"][asset]
+        lhi, llo = live_hl_map[asset]
+        stopped_live = (pos["side"] > 0 and llo <= pos["stop_px"]) or (pos["side"] < 0 and lhi >= pos["stop_px"])
+        if stopped_live:
+            exit_px = pos["stop_px"]
+            gross = pos["side"] * pos["qty"] * (exit_px - pos["entry_px"])
+            fees = pos["notional"] * (ONE_WAY_COST + STOP_SLIP)
+            roll_tot = pos.get("roll_accrued", 0.0)
+            net = gross - fees - roll_tot - pos["entry_fee"]
+            st["cash"] += gross - fees
+            st["realized_pnl"] += net
+            st["total_fees"] += fees
+            st["total_trades"] += 1
+            if net > 0:
+                st["wins"] += 1
+            append_trade_csv({
+                "trade_id": st["total_trades"], "asset": asset, "proxy": pos["proxy"],
+                "side": "LONG" if pos["side"] > 0 else "SHORT",
+                "entry_date": pos["entry_date"], "exit_date": now_str,
+                "entry_px": round(pos["entry_px"], 4), "exit_px": round(exit_px, 4),
+                "qty": round(pos["qty"], 6), "notional": round(pos["notional"], 2),
+                "gross_pnl": round(gross, 2), "fees": round(fees + pos["entry_fee"], 2),
+                "roll": round(roll_tot, 2), "net_pnl": round(net, 2),
+                "roi_pct": round((net / pos["notional"]) * 100.0, 2), "exit_reason": "24x5_3xADR_stop",
+            })
+            del st["positions"][asset]
+            all_events.append(f"[{now_str}] 24/5 STOP-OUT {asset} ({YAHOO_SYMBOLS[pos['proxy']]}) @ ${exit_px:.2f} (Net ${net:+.2f})")
+
     upnl_live = 0.0
     for asset, pos in st["positions"].items():
-        px_live = float(aligned[pos["proxy"]]["c"].iloc[last_i])
+        px_live = live_px_map[asset]
         pos["last_px"] = px_live
         pos["last_upnl"] = pos["side"] * pos["qty"] * (px_live - pos["entry_px"])
         upnl_live += pos["last_upnl"]
@@ -947,27 +1065,37 @@ def run_paper_step(use_alpaca: bool = False):
     save_state(st)
     append_intraday_csv(datetime.now(timezone.utc).astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT"), st["equity"], vr_live)
 
-    # Reconcile Alpaca Paper positions + live server-side GTC 3xADR stop orders!
+    # Reconcile Alpaca Paper positions (US ETF mirror: SPY, QQQ, GLD, SLV) + live server-side GTC 3xADR stop orders!
     alpaca_acct = None
     if use_alpaca:
         print("Reconciling live positions & GTC server-side stops with Alpaca Paper API...")
         tot_lev = sum(p["lev"] for p in st["positions"].values())
         alp_scale = (1.85 / tot_lev) if tot_lev > 1.85 else 1.0
-        for asset, proxy in ASSET_TO_PROXY.items():
-            px_now = float(aligned[proxy]["c"].iloc[last_i])
+        for asset in ("SPX", "NSX", "GOLD", "SILVER"):
+            alp_sym = ALPACA_PROXY[asset]
+            alp_px = float(feeds[alp_sym]["c"].iloc[-1])
             p = st["positions"].get(asset)
             if p:
-                msg, acct = sync_alpaca_paper(asset, p["side"], p["lev"] * alp_scale, px_now, p["stop_px"], st["equity"])
+                # Map exact stop distance % from 24/5 futures onto Alpaca ETF symbol
+                if asset in METALS_245:
+                    ent_dt = pd.Timestamp(p["entry_date"])
+                    e_df = feeds[alp_sym]
+                    alp_ent = float(e_df.loc[ent_dt, "c"]) if ent_dt in e_df.index else float(e_df.loc[e_df.index <= ent_dt, "c"].iloc[-1])
+                    stop_pct = abs(p["entry_px"] - p["stop_px"]) / max(p["entry_px"], 1e-6)
+                    alp_stop = alp_ent * (1.0 - stop_pct) if p["side"] > 0 else alp_ent * (1.0 + stop_pct)
+                else:
+                    alp_stop = p["stop_px"]
+                msg, acct = sync_alpaca_paper(asset, p["side"], p["lev"] * alp_scale, alp_px, alp_stop, st["equity"])
             else:
-                msg, acct = sync_alpaca_paper(asset, 0, 0.0, px_now, 0.0, st["equity"])
+                msg, acct = sync_alpaca_paper(asset, 0, 0.0, alp_px, 0.0, st["equity"])
             if acct is not None:
                 alpaca_acct = acct
             print(f"  {msg}")
 
-    live_diag = build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i)
+    live_diag = build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i, live_px_map=live_px_map, live_vix_val=vix_live)
     build_dashboard(st, macro_live, alpaca_summary=alpaca_acct, live_diag=live_diag)
-    mode_tag = "DAILY CLOSE SIGNAL" if todo_positions else "HOURLY LIVE REFRESH"
-    print(f"[{mode_tag}] NY={now_ny.strftime('%H:%M')} | Ledger Eq=${st['equity']:,.2f} | Live VIX/3M={vr_live:.4f} ({reg_live})")
+    mode_tag = "DAILY CLOSE SIGNAL" if todo_positions else "24/5 LIVE REFRESH"
+    print(f"[{mode_tag}] NY={now_ny.strftime('%H:%M')} | GOLD(GC=F)=${live_px_map['GOLD']:.2f} SILVER(SI=F)=${live_px_map['SILVER']:.2f} | Ledger Eq=${st['equity']:,.2f} | Live VIX/3M={vr_live:.4f} ({reg_live})")
 
 
 if __name__ == "__main__":
