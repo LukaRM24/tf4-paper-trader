@@ -1,11 +1,10 @@
-name: TF4-VTR-CHAMP Cloud Paper Trader
+name: TF4-VTR-CHAMP + L8-H22 Cloud Paper Trader
 
 on:
   schedule:
     # Off-peak minutes (:17 and :47) avoid GitHub's congested :00/:30 cron queue!
-    # Runs ~every 30 mins Mon-Fri 14:17–22:47 UTC (17:17–01:47 TRT, full US session + close)
-    # Public repo = UNLIMITED free GitHub Actions minutes!
-    - cron: '17,47 14-22 * * 1-5'
+    # Runs 24/7 so Crypto Perps 1H (H22) updates every hour & TradFi (TF4) tracks 24/5 metals + US close
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -32,7 +31,7 @@ jobs:
       - name: Install numpy & pandas
         run: pip install numpy pandas
 
-      - name: Run TF4-VTR-CHAMP Paper Trader
+      - name: Run Window 1 — TF4-VTR-CHAMP (TradFi · Alpaca $10k)
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
@@ -44,21 +43,36 @@ jobs:
             python paper_trader.py
           fi
 
-      - name: Commit updated paper ledger & live web dashboard
+      - name: Run Window 2 — L8-H22_ZERO_RUIN (Crypto Perps 1H · Binance Testnet $10k)
+        env:
+          BINANCE_TESTNET_API_KEY: ${{ secrets.BINANCE_TESTNET_API_KEY }}
+          BINANCE_TESTNET_API_SECRET: ${{ secrets.BINANCE_TESTNET_API_SECRET }}
+          BINANCE_TESTNET_BASE_URL: ${{ secrets.BINANCE_TESTNET_BASE_URL }}
+        run: |
+          if [ -n "$BINANCE_TESTNET_API_KEY" ]; then
+            python h22_paper_trader.py --binance
+          else
+            python h22_paper_trader.py
+          fi
+
+      - name: Commit updated paper ledgers & live web dashboards
         run: |
           git config user.name "TF4-Paper-Bot"
           git config user.email "bot@users.noreply.github.com"
-          for f in paper_state.json paper_trades.csv paper_equity.csv paper_intraday.csv paper_dashboard.html index.html; do
+          for f in paper_state.json paper_trades.csv paper_equity.csv paper_intraday.csv paper_dashboard.html index.html h22_state.json h22_trades.csv h22_equity.csv h22_intraday.csv h22.html; do
             if [ -f "$f" ]; then
               git add "$f"
             fi
           done
-          git diff --staged --quiet || (git commit -m "Live TF4 update $(date -u +%Y-%m-%d_%H:%M_UTC)" && git push)
+          git diff --staged --quiet || (git commit -m "Live TF4 + H22 update $(date -u +%Y-%m-%d_%H:%M_UTC)" && git push)
 
-      - name: Stage live dashboard for GitHub Pages
+      - name: Stage both dashboard windows for GitHub Pages
         run: |
           mkdir -p _site
           cp index.html _site/index.html
+          if [ -f h22.html ]; then
+            cp h22.html _site/h22.html
+          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

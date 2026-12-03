@@ -1,0 +1,1229 @@
+"""
+L8-H22_ZERO_RUIN — Zero-Cost Cloud Paper Trading Engine ($1,000 Ledger + $10,000 Binance Testnet Mirror)
+=========================================================================================================
+100% FREE on GitHub Actions + GitHub Pages (Window 2 on https://lukarm24.github.io/tf4-paper-trader/h22.html).
+
+Exact Locked Champion Parameters (`L8-H22_ZERO_RUIN`, PERP_6):
+  - Universe: BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT, DOGEUSDT (1H UTC closed bars)
+  - Long  Rule: C > vw48 & vw48 > vw168 & z_ofi24 >= +0.80 & rank_7d <= 4 & fund_z <= +2.0
+  - Short Rule: C < vw48 & vw48 < vw168 & vw168 < vw504 & z_ofi24 <= -0.80 & rank_7d >= 3 & fund_z >= -1.0
+  - Risk & Stops: risk_budget = 2.8%, stop_dist = 2.0 * ATR_14d, trail_dist = 2.5 * ATR_14d
+                  activating at +1.2 * ATR_14d, max_hold = 168h (7 days)
+  - Portfolio Caps: max_asset_lev = 1.50x, max_port_lev = 4.00x, DD throttle 0.55x below -18% DD
+  - Broker Mirror: Binance Futures Testnet ($10,000 base = exact 10x $1k ledger) with
+                   server-side STOP_MARKET orders (ratcheted dynamically as trail moves!).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import html as html_lib
+import json
+import math
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+
+PAPER_DIR = os.path.dirname(os.path.abspath(__file__))
+STATE_FILE = os.path.join(PAPER_DIR, "h22_state.json")
+TRADES_CSV = os.path.join(PAPER_DIR, "h22_trades.csv")
+EQUITY_CSV = os.path.join(PAPER_DIR, "h22_equity.csv")
+INTRADAY_CSV = os.path.join(PAPER_DIR, "h22_intraday.csv")
+H22_HTML = os.path.join(PAPER_DIR, "h22.html")
+
+PERP_6 = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT")
+MIN_NOTIONAL = {
+    "BTCUSDT": 100.0, "ETHUSDT": 20.0, "SOLUSDT": 20.0,
+    "BNBUSDT": 20.0, "XRPUSDT": 10.0, "DOGEUSDT": 10.0,
+}
+ONE_WAY_FEE = {
+    "BTCUSDT": 0.00045, "ETHUSDT": 0.00045, "SOLUSDT": 0.00055,
+    "BNBUSDT": 0.00055, "XRPUSDT": 0.00055, "DOGEUSDT": 0.00060,
+}
+STOP_SLIP = 0.00025
+
+RISK_BUDGET = 0.028
+MAX_ASSET_LEV = 1.50
+MAX_PORT_LEV = 4.00
+DD_THRESH = -0.18
+DD_MULT = 0.55
+MAX_HOLD_HOURS = 168
+
+TR_TZ = ZoneInfo("Europe/Istanbul")
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
+
+def _http_get_json(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 15):
+    hdrs = {"User-Agent": UA}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# US-IP RESILIENT 1H KLINES + 8H FUNDING LOADER (WORKS ON GITHUB ACTIONS!)
+# ---------------------------------------------------------------------------
+def fetch_perp_1h_and_funding(sym: str) -> Tuple[List, List[Tuple[int, float]], str]:
+    """Fetch >= 900 1H klines (with taker_buy_quote_vol for real OFI) & >= 150 8h funding prints.
+    Automatically falls back across live Binance -> Binance Testnet -> Binance Demo -> data-api/OKX
+    so GitHub Actions US runners NEVER hit HTTP 451 failures!
+    """
+    klines = None
+    source_used = "binance"
+    # 1. Klines with real taker_buy_quote_vol (exact Binance 12-field schema!)
+    kline_bases = [
+        ("fapi.binance.com", "https://fapi.binance.com/fapi/v1/klines"),
+        ("testnet.binancefuture.com", "https://testnet.binancefuture.com/fapi/v1/klines"),
+        ("demo-fapi.binance.com", "https://demo-fapi.binance.com/fapi/v1/klines"),
+        ("data-api.binance.vision", "https://data-api.binance.vision/api/v3/klines"),
+    ]
+    for label, base_url in kline_bases:
+        try:
+            data = _http_get_json(f"{base_url}?symbol={sym}&interval=1h&limit=1000")
+            if isinstance(data, list) and len(data) >= 800:
+                klines = data
+                source_used = label
+                break
+        except Exception:
+            continue
+    if klines is None:
+        raise RuntimeError(f"All kline endpoints failed for {sym}")
+
+    # 2. 8h Funding Rate History
+    funding: List[Tuple[int, float]] = []
+    fund_bases = [
+        "https://fapi.binance.com/fapi/v1/fundingRate",
+        "https://testnet.binancefuture.com/fapi/v1/fundingRate",
+        "https://demo-fapi.binance.com/fapi/v1/fundingRate",
+    ]
+    for base_url in fund_bases:
+        try:
+            fr = _http_get_json(f"{base_url}?symbol={sym}&limit=250")
+            if isinstance(fr, list) and len(fr) >= 50:
+                funding = [(int(x["fundingTime"]) // 60000, float(x["fundingRate"])) for x in fr]
+                break
+        except Exception:
+            continue
+    if not funding:
+        # Global US-safe fallback: OKX perpetual funding rate history
+        okx_inst = sym.replace("USDT", "-USDT-SWAP")
+        try:
+            fr_okx = _http_get_json(f"https://www.okx.com/api/v5/public/funding-rate-history?instId={okx_inst}&limit=100")
+            rows = fr_okx.get("data", []) if isinstance(fr_okx, dict) else []
+            rows = list(reversed(rows))
+            funding = [(int(x["fundingTime"]) // 60000, float(x["fundingRate"])) for x in rows]
+        except Exception:
+            funding = []
+
+    return klines, funding, source_used
+
+
+def fetch_all_perp_data() -> Tuple[Dict[str, Dict[str, np.ndarray]], Dict[str, Tuple[np.ndarray, np.ndarray]], Dict[str, float], str]:
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    raw_1h: Dict[str, Dict[str, np.ndarray]] = {}
+    fund_map: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+    live_px: Dict[str, float] = {}
+    common_b: Optional[np.ndarray] = None
+    src_lbl = "binance"
+
+    for sym in PERP_6:
+        kl, fr, src = fetch_perp_1h_and_funding(sym)
+        src_lbl = src
+        live_px[sym] = float(kl[-1][4])  # latest live price (including forming 1H bar)
+        closed = [r for r in kl if int(r[6]) <= now_ms]
+        ot = np.array([int(r[0]) // 60000 for r in closed], dtype=np.int64)
+        ct = np.array([int(r[6]) // 60000 for r in closed], dtype=np.int64)
+        bucket = ot // 60
+        dt_u = pd.to_datetime(ot, unit="m", utc=True)
+        raw_1h[sym] = {
+            "bucket": bucket,
+            "ts_end": ct,
+            "utc_date": dt_u.strftime("%Y%m%d").astype(np.int32).to_numpy(),
+            "o": np.array([float(r[1]) for r in closed], dtype=np.float64),
+            "h": np.array([float(r[2]) for r in closed], dtype=np.float64),
+            "l": np.array([float(r[3]) for r in closed], dtype=np.float64),
+            "c": np.array([float(r[4]) for r in closed], dtype=np.float64),
+            "qvol": np.array([float(r[7]) for r in closed], dtype=np.float64),
+            "tb_qvol": np.array([float(r[10]) for r in closed], dtype=np.float64),
+        }
+        common_b = bucket if common_b is None else np.intersect1d(common_b, bucket)
+        if fr:
+            ft = np.array([x[0] for x in fr], dtype=np.int64)
+            fv = np.array([x[1] for x in fr], dtype=np.float64)
+            ord_i = np.argsort(ft)
+            fund_map[sym] = (ft[ord_i], fv[ord_i])
+        else:
+            fund_map[sym] = (np.array([0], dtype=np.int64), np.array([0.0], dtype=np.float64))
+
+    aligned: Dict[str, Dict[str, np.ndarray]] = {}
+    for sym in PERP_6:
+        b = raw_1h[sym]
+        idx = np.searchsorted(b["bucket"], common_b)
+        aligned[sym] = {k: v[idx] for k, v in b.items()}
+    return aligned, fund_map, live_px, src_lbl
+
+
+# ---------------------------------------------------------------------------
+# EXACT H22 FEATURE ENGINE (BIT-FOR-BIT MATCH WITH h22_live_signal.py)
+# ---------------------------------------------------------------------------
+def _causal_funding_series_1h(bar_ts_end: np.ndarray, fund_ts_min: np.ndarray, fund_rate: np.ndarray, window: int = 3) -> np.ndarray:
+    pos = np.searchsorted(fund_ts_min, bar_ts_end, side="right") - 1
+    out = np.zeros(len(bar_ts_end), dtype=np.float64)
+    if len(fund_rate) == 0:
+        return out
+    cs = np.concatenate([[0.0], np.cumsum(fund_rate)])
+    valid = pos >= 0
+    p_hi = np.maximum(pos, 0) + 1
+    p_lo = np.maximum(pos - window + 1, 0)
+    cnt = np.maximum(p_hi - p_lo, 1)
+    vals = (cs[p_hi] - cs[p_lo]) / cnt
+    out[valid] = vals[valid]
+    return out
+
+
+def compute_causal_daily_atr_from_1h(bars_1h: Dict[str, np.ndarray], win: int = 14) -> Dict[int, float]:
+    utc_d = bars_1h["utc_date"]
+    o, h, l, c = bars_1h["o"], bars_1h["h"], bars_1h["l"], bars_1h["c"]
+    chg = np.empty(len(utc_d), dtype=bool)
+    chg[0] = True
+    chg[1:] = utc_d[1:] != utc_d[:-1]
+    starts = np.flatnonzero(chg)
+    ends = np.empty_like(starts)
+    ends[:-1] = starts[1:] - 1
+    ends[-1] = len(utc_d) - 1
+
+    udates = utc_d[starts]
+    dh = np.maximum.reduceat(h, starts)
+    dl = np.minimum.reduceat(l, starts)
+    dc = c[ends]
+    prev_c = np.empty_like(dc)
+    prev_c[0] = o[starts[0]]
+    prev_c[1:] = dc[:-1]
+
+    tr = np.maximum(dh - dl, np.maximum(np.abs(dh - prev_c), np.abs(dl - prev_c)))
+    tr_frac = tr / np.maximum(prev_c, 1e-9)
+    atr_f = pd.Series(tr_frac).rolling(win, min_periods=max(3, win // 2)).mean().bfill().to_numpy(dtype=np.float64)
+    atr_lag = np.empty_like(atr_f)
+    atr_lag[0] = atr_f[0]
+    atr_lag[1:] = atr_f[:-1]
+    return {int(udates[i]): float(atr_lag[i]) for i in range(len(udates))}
+
+
+def compute_h22_context(aligned: Dict[str, Dict[str, np.ndarray]], fund_map: Dict[str, Tuple[np.ndarray, np.ndarray]]) -> Dict:
+    d_atrs = {a: compute_causal_daily_atr_from_1h(aligned[a]) for a in PERP_6}
+    feats: Dict[str, Dict[str, np.ndarray]] = {}
+    for a in PERP_6:
+        ab = aligned[a]
+        c = ab["c"]
+        qv = pd.Series(ab["qvol"])
+        tb = pd.Series(ab["tb_qvol"])
+        cqv = pd.Series(c * ab["qvol"])
+
+        vw48 = (cqv.rolling(48, min_periods=48).sum() / qv.rolling(48, min_periods=48).sum().clip(lower=1e-9)).to_numpy(dtype=np.float64)
+        vw168 = (cqv.rolling(168, min_periods=168).sum() / qv.rolling(168, min_periods=168).sum().clip(lower=1e-9)).to_numpy(dtype=np.float64)
+        vw504 = (cqv.rolling(504, min_periods=504).sum() / qv.rolling(504, min_periods=504).sum().clip(lower=1e-9)).to_numpy(dtype=np.float64)
+
+        qv24 = qv.rolling(24, min_periods=24).sum()
+        tb24 = tb.rolling(24, min_periods=24).sum()
+        ofi24 = (2.0 * tb24 - qv24) / qv24.clip(lower=1e-9)
+        z_ofi24 = ((ofi24 - ofi24.rolling(720, min_periods=168).mean()) / ofi24.rolling(720, min_periods=168).std().clip(lower=1e-6)).to_numpy(dtype=np.float64)
+
+        ft, fr = fund_map[a]
+        f24 = pd.Series(_causal_funding_series_1h(ab["ts_end"], ft, fr, window=3))
+        fund_z = ((f24 - f24.rolling(720, min_periods=168).mean()) / f24.rolling(720, min_periods=168).std().clip(lower=1e-5)).to_numpy(dtype=np.float64)
+
+        feats[a] = {"vw48": vw48, "vw168": vw168, "vw504": vw504, "z_ofi24": z_ofi24, "fund_z": fund_z, "f24_raw": f24.to_numpy(dtype=np.float64)}
+
+    ref = aligned["BTCUSDT"]
+    n_bars = len(ref["c"])
+    ranks = {a: np.full(n_bars, 3, dtype=np.int32) for a in PERP_6}
+    mom_valid = np.zeros(n_bars, dtype=bool)
+    ts_end = ref["ts_end"]
+    utc_d = ref["utc_date"]
+
+    for t in range(168, n_bars):
+        if int(ts_end[t] - ts_end[t - 168]) > 10 * 24 * 60:
+            continue
+        d_t = int(utc_d[t])
+        moms = []
+        ok = True
+        for a in PERP_6:
+            c0 = float(aligned[a]["c"][t - 168])
+            c1 = float(aligned[a]["c"][t])
+            if c0 <= 0 or c1 <= 0:
+                ok = False
+                break
+            atr = max(float(d_atrs[a].get(d_t, 0.04)), 0.005)
+            moms.append((math.log(c1 / c0) / max(atr * math.sqrt(7.0), 0.01), a))
+        if not ok:
+            continue
+        moms.sort(key=lambda x: x[0], reverse=True)
+        for rk, (_, a) in enumerate(moms, 1):
+            ranks[a][t] = rk
+        mom_valid[t] = True
+
+    return {"n_bars": n_bars, "aligned": aligned, "feats": feats, "ranks": ranks, "mom_valid": mom_valid, "d_atrs": d_atrs}
+
+
+# ---------------------------------------------------------------------------
+# PERSISTENT $1,000 LEDGER HELPERS
+# ---------------------------------------------------------------------------
+def load_state() -> dict:
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {
+        "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
+        "start_capital": 1000.0,
+        "cash": 1000.0,
+        "equity": 1000.0,
+        "peak_equity": 1000.0,
+        "last_bucket": None,
+        "last_bar_utc": None,
+        "positions": {},
+        "total_trades": 0,
+        "wins": 0,
+        "realized_pnl": 0.0,
+        "total_fees": 0.0,
+        "total_funding": 0.0,
+        "history_events": [],
+    }
+
+
+def save_state(st: dict):
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(st, f, indent=2)
+
+
+def append_trade_csv(tr: dict):
+    cols = ["trade_id", "asset", "side", "entry_utc", "exit_utc", "entry_px", "exit_px",
+            "qty", "notional", "gross_pnl", "fees", "funding", "net_pnl", "roi_pct", "exit_reason"]
+    exists = os.path.exists(TRADES_CSV)
+    pd.DataFrame([tr])[cols].to_csv(TRADES_CSV, mode="a", header=not exists, index=False)
+
+
+def append_equity_csv(row: dict):
+    cols = ["date", "equity", "cash", "upnl", "drawdown_pct", "gross_lev", "open_pos", "mean_z_ofi"]
+    if os.path.exists(EQUITY_CSV):
+        df = pd.read_csv(EQUITY_CSV)
+        df = df[df["date"] != row["date"]]
+        df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    else:
+        df = pd.DataFrame([row])
+    df[cols].to_csv(EQUITY_CSV, index=False)
+
+
+def append_intraday_csv(ts_trt: str, equity: float, mean_z_ofi: float):
+    cols = ["ts_trt", "equity", "mean_z_ofi"]
+    eq_r = round(equity, 2)
+    zo_r = round(mean_z_ofi, 4)
+    if os.path.exists(INTRADAY_CSV):
+        df = pd.read_csv(INTRADAY_CSV)
+        df = pd.concat([df, pd.DataFrame([{"ts_trt": ts_trt, "equity": eq_r, "mean_z_ofi": zo_r}])], ignore_index=True)
+        df = df.tail(300)
+    else:
+        df = pd.DataFrame([
+            {"ts_trt": ts_trt, "equity": 1000.00, "mean_z_ofi": zo_r},
+            {"ts_trt": ts_trt, "equity": eq_r, "mean_z_ofi": zo_r},
+        ])
+    df[cols].to_csv(INTRADAY_CSV, index=False)
+
+
+# ---------------------------------------------------------------------------
+# BINANCE FUTURES TESTNET ($10,000 BASE = 10x LEDGER) REAL BROKER MIRROR
+# ---------------------------------------------------------------------------
+class BinanceTestnetBroker:
+    """Signs & executes live paper perpetual orders + server-side STOP_MARKET stops on Binance Testnet."""
+
+    def __init__(self, api_key: str, api_secret: str, base_url: Optional[str] = None):
+        self.api_key = api_key.strip()
+        self.api_secret = api_secret.strip().encode("utf-8")
+        self.base_url = (base_url or os.environ.get("BINANCE_TESTNET_BASE_URL", "")).strip() or "https://testnet.binancefuture.com"
+        self.prec_cache: Dict[str, Tuple[float, float]] = {}
+
+    def _signed_req(self, method: str, path: str, params: Optional[Dict] = None) -> Tuple[int, object]:
+        p = dict(params or {})
+        p["timestamp"] = int(time.time() * 1000)
+        p["recvWindow"] = 10000
+        qs = urllib.parse.urlencode(p)
+        sig = hmac.new(self.api_secret, qs.encode("utf-8"), hashlib.sha256).hexdigest()
+        url = f"{self.base_url}{path}?{qs}&signature={sig}"
+        req = urllib.request.Request(
+            url,
+            headers={"X-MBX-APIKEY": self.api_key, "User-Agent": UA},
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                txt = resp.read().decode("utf-8")
+                return resp.status, (json.loads(txt) if txt else {})
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", errors="ignore")
+        except Exception as e:
+            return 0, str(e)
+
+    def connect(self) -> Tuple[bool, Optional[Dict], str]:
+        # Try testnet.binancefuture.com first, then demo-fapi.binance.com automatically!
+        for candidate in (self.base_url, "https://demo-fapi.binance.com"):
+            self.base_url = candidate
+            code, data = self._signed_req("GET", "/fapi/v2/account")
+            if code == 200 and isinstance(data, dict):
+                self._load_precision()
+                return True, data, f"Connected ({candidate})"
+        return False, None, f"Auth/API failed (HTTP {code}: {str(data)[:120]})"
+
+    def _load_precision(self):
+        try:
+            info = _http_get_json(f"{self.base_url}/fapi/v1/exchangeInfo")
+            for s in info.get("symbols", []):
+                sym = s.get("symbol")
+                if sym in PERP_6:
+                    step, tick = 0.001, 0.01
+                    for flt in s.get("filters", []):
+                        if flt.get("filterType") == "LOT_SIZE":
+                            step = float(flt.get("stepSize", step))
+                        elif flt.get("filterType") == "PRICE_FILTER":
+                            tick = float(flt.get("tickSize", tick))
+                    self.prec_cache[sym] = (step, tick)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _round_step(val: float, step: float) -> str:
+        if step <= 0:
+            return f"{val:.4f}"
+        dec = max(0, int(round(-math.log10(step))))
+        q = math.floor(val / step + 1e-12) * step
+        return f"{q:.{dec}f}"
+
+    def reconcile(self, st: dict, live_px: Dict[str, float]) -> Tuple[Optional[Dict], List[str]]:
+        ok, acct, cmsg = self.connect()
+        logs = [cmsg]
+        if not ok or acct is None:
+            return None, logs
+
+        total_wallet = float(acct.get("totalMarginBalance", acct.get("totalWalletBalance", 0.0)))
+        avail_bal = float(acct.get("availableBalance", 0.0))
+        upnl_total = float(acct.get("totalUnrealizedProfit", 0.0))
+        # Exact $10,000 base allocation (10x your $1k ledger, capped at actual Testnet balance)
+        trade_eq = min(total_wallet, max(2500.0, st["equity"] * 10.0))
+
+        cur_pos_map: Dict[str, float] = {}
+        for p in acct.get("positions", []):
+            sym = p.get("symbol")
+            if sym in PERP_6:
+                cur_pos_map[sym] = float(p.get("positionAmt", 0.0))
+
+        for sym in PERP_6:
+            step, tick = self.prec_cache.get(sym, (0.001, 0.01))
+            px = live_px[sym]
+            cur_amt = cur_pos_map.get(sym, 0.0)
+            target_p = st["positions"].get(sym)
+
+            # Fetch open orders for symbol
+            oc, olist = self._signed_req("GET", "/fapi/v1/openOrders", {"symbol": sym})
+            open_orders = olist if (oc == 200 and isinstance(olist, list)) else []
+            stop_orders = [o for o in open_orders if o.get("type") == "STOP_MARKET"]
+
+            if not target_p:
+                if open_orders:
+                    self._signed_req("DELETE", "/fapi/v1/allOpenOrders", {"symbol": sym})
+                if abs(cur_amt) >= step:
+                    close_side = "SELL" if cur_amt > 0 else "BUY"
+                    qty_s = self._round_step(abs(cur_amt), step)
+                    cc, cr = self._signed_req("POST", "/fapi/v1/order", {
+                        "symbol": sym, "side": close_side, "type": "MARKET",
+                        "quantity": qty_s, "reduceOnly": "true",
+                    })
+                    logs.append(f"Binance {sym}: CLOSED {cur_amt} -> FLAT (HTTP {cc})")
+                continue
+
+            # Desired signed quantity at $10k scale (10x ledger)
+            target_notl = trade_eq * float(target_p["lev"])
+            target_abs_qty = float(self._round_step(target_notl / max(px, 1e-9), step))
+            target_amt = target_abs_qty * int(target_p["side"])
+            desired_sp = float(self._round_step(float(target_p["stop_px"]), tick))
+
+            # Ensure 5x leverage headroom on Testnet
+            self._signed_req("POST", "/fapi/v1/leverage", {"symbol": sym, "leverage": 5})
+
+            # Opposite direction -> flatten first
+            if cur_amt != 0.0 and (cur_amt * target_amt < 0):
+                self._signed_req("DELETE", "/fapi/v1/allOpenOrders", {"symbol": sym})
+                close_side = "SELL" if cur_amt > 0 else "BUY"
+                self._signed_req("POST", "/fapi/v1/order", {
+                    "symbol": sym, "side": close_side, "type": "MARKET",
+                    "quantity": self._round_step(abs(cur_amt), step), "reduceOnly": "true",
+                })
+                cur_amt = 0.0
+                stop_orders = []
+
+            # Entry / resize if delta > 10%
+            if abs(cur_amt) < step or abs(cur_amt - target_amt) > max(step, abs(target_amt) * 0.10):
+                delta = target_amt - cur_amt
+                if abs(delta) >= step:
+                    side_s = "BUY" if delta > 0 else "SELL"
+                    ec, er = self._signed_req("POST", "/fapi/v1/order", {
+                        "symbol": sym, "side": side_s, "type": "MARKET",
+                        "quantity": self._round_step(abs(delta), step),
+                    })
+                    logs.append(f"Binance {sym}: {side_s} {self._round_step(abs(delta), step)} -> {target_amt} @ {target_p['lev']:.2f}x (HTTP {ec})")
+                    if ec < 300:
+                        cur_amt = target_amt
+
+            # Verify / ratchet server-side STOP_MARKET order
+            if abs(cur_amt) >= step and desired_sp > 0:
+                stop_side = "SELL" if cur_amt > 0 else "BUY"
+                has_good_stop = any(
+                    abs(float(o.get("stopPrice", 0.0)) - desired_sp) / max(desired_sp, 1e-9) < 0.006
+                    for o in stop_orders
+                )
+                if not has_good_stop:
+                    for o in stop_orders:
+                        self._signed_req("DELETE", "/fapi/v1/order", {"symbol": sym, "orderId": o["orderId"]})
+                    sc, sr = self._signed_req("POST", "/fapi/v1/order", {
+                        "symbol": sym, "side": stop_side, "type": "STOP_MARKET",
+                        "stopPrice": self._round_step(desired_sp, tick),
+                        "closePosition": "true", "workingType": "MARK_PRICE",
+                    })
+                    logs.append(f"Binance {sym}: Armed server-side STOP_MARKET @ ${desired_sp:.4f} (HTTP {sc})")
+                else:
+                    logs.append(f"Binance {sym}: Holding {cur_amt} · STOP_MARKET LIVE @ ${desired_sp:.4f}")
+
+        # Re-read fresh account summary
+        _, acct2 = self._signed_req("GET", "/fapi/v2/account")
+        if isinstance(acct2, dict) and "totalMarginBalance" in acct2:
+            acct = acct2
+        summary = {
+            "equity": float(acct.get("totalMarginBalance", total_wallet)),
+            "wallet": float(acct.get("totalWalletBalance", total_wallet)),
+            "available": float(acct.get("availableBalance", avail_bal)),
+            "upnl": float(acct.get("totalUnrealizedProfit", upnl_total)),
+            "trade_eq_cap": trade_eq,
+            "base_url": self.base_url,
+            "logs": logs,
+        }
+        return summary, logs
+
+
+# ---------------------------------------------------------------------------
+# LIVE DIAGNOSTICS + GO / NO-GO CHECKLIST (PER COIN)
+# ---------------------------------------------------------------------------
+def build_h22_diagnostics(ctx: Dict, live_px: Dict[str, float]) -> Tuple[Dict, float]:
+    aligned, feats, ranks, d_atrs = ctx["aligned"], ctx["feats"], ctx["ranks"], ctx["d_atrs"]
+    t = ctx["n_bars"] - 1
+    d_t = int(aligned["BTCUSDT"]["utc_date"][t])
+    out = {}
+    z_list = []
+
+    for a in PERP_6:
+        c_bar = float(aligned[a]["c"][t])
+        px = float(live_px.get(a, c_bar))
+        fa = feats[a]
+        vw48 = float(fa["vw48"][t])
+        vw168 = float(fa["vw168"][t])
+        vw504 = float(fa["vw504"][t])
+        zo = float(fa["z_ofi24"][t])
+        fz = float(fa["fund_z"][t])
+        f_raw = float(fa["f24_raw"][t])
+        rk = int(ranks[a][t])
+        atr = max(float(d_atrs[a].get(d_t, 0.04)), 0.005)
+        z_list.append(zo if np.isfinite(zo) else 0.0)
+
+        long_checks = [
+            (f"Px({c_bar:.2f})>VW48({vw48:.2f})", bool(c_bar > vw48)),
+            (f"VW48>VW168({vw168:.2f})", bool(vw48 > vw168)),
+            (f"zOFI({zo:+.2f})>=+0.80", bool(zo >= 0.80)),
+            (f"Rank(#{rk})<=4", bool(rk <= 4)),
+            (f"FundZ({fz:+.2f})<=+2.0", bool(fz <= 2.0)),
+        ]
+        short_checks = [
+            (f"Px({c_bar:.2f})<VW48({vw48:.2f})", bool(c_bar < vw48)),
+            (f"VW48<VW168({vw168:.2f})", bool(vw48 < vw168)),
+            (f"VW168<VW504({vw504:.2f})", bool(vw168 < vw504)),
+            (f"zOFI({zo:+.2f})<=-0.80", bool(zo <= -0.80)),
+            (f"Rank(#{rk})>=3", bool(rk >= 3)),
+            (f"FundZ({fz:+.2f})>=-1.0", bool(fz >= -1.0)),
+        ]
+        long_go = all(ok for _, ok in long_checks)
+        short_go = all(ok for _, ok in short_checks)
+        sig = "LONG" if long_go else ("SHORT" if short_go else "FLAT")
+        stop_d = 2.0 * atr
+        trail_d = 2.5 * atr
+        act_d = 1.2 * atr
+        ret24 = (px / float(aligned[a]["c"][t - 24]) - 1.0) * 100.0 if t >= 24 else 0.0
+        ret7d = (px / float(aligned[a]["c"][t - 168]) - 1.0) * 100.0 if t >= 168 else 0.0
+
+        out[a] = {
+            "px": px, "c_bar": c_bar, "vw48": vw48, "vw168": vw168, "vw504": vw504,
+            "dist48_pct": (px / vw48 - 1.0) * 100.0, "dist168_pct": (px / vw168 - 1.0) * 100.0,
+            "dist504_pct": (px / vw504 - 1.0) * 100.0,
+            "z_ofi24": zo, "fund_z": fz, "f_raw_bps": f_raw * 1e4, "rank": rk,
+            "atr_pct": atr * 100.0, "stop_pct": stop_d * 100.0, "trail_pct": trail_d * 100.0, "act_pct": act_d * 100.0,
+            "ret24_pct": ret24, "ret7d_pct": ret7d,
+            "live_sig": sig,
+            "setups": [
+                ("1H Perp", "LONG", "VWAP+OFI Breakout", long_checks),
+                ("1H Perp", "SHORT", "VWAP+OFI Breakdown", short_checks),
+            ],
+        }
+    return out, float(np.mean(z_list))
+
+
+# ---------------------------------------------------------------------------
+# RETRO MT5 DASHBOARD BUILDER (WINDOW 2: h22.html)
+# ---------------------------------------------------------------------------
+def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, binance_summary: Optional[Dict] = None):
+    eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
+    intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
+    tr_df = pd.read_csv(TRADES_CSV) if os.path.exists(TRADES_CSV) else pd.DataFrame()
+
+    deployed_notl = sum(float(p["notional"]) for p in st["positions"].values())
+    gross_lev = sum(float(p["lev"]) for p in st["positions"].values())
+    max_bp_1k = max(0.0, st["equity"] * MAX_PORT_LEV)
+    free_margin_1k = max(0.0, max_bp_1k - deployed_notl)
+    used_margin_1k = deployed_notl / MAX_PORT_LEV
+    idle_cash_1k = max(0.0, st["cash"] - used_margin_1k)
+    margin_lvl_pct = (st["equity"] / used_margin_1k * 100.0) if used_margin_1k > 0.01 else 9999.0
+
+    # Market Watch Sidebar
+    mw_rows = ""
+    for a in PERP_6:
+        d = diag[a]
+        p = st["positions"].get(a)
+        badge = ("<span class='tag-buy'>BUY</span>" if p["side"] > 0 else "<span class='tag-sell'>SELL</span>") if p else "<span class='tag-flat'>FLAT</span>"
+        rcol = "#008000" if d["ret24_pct"] >= 0 else "#c00000"
+        px_fmt = f"{d['px']:,.4f}" if d["px"] < 5 else f"{d['px']:,.2f}"
+        mw_rows += (
+            f"<tr><td><b>{a.replace('USDT','')}</b> <span class='muted'>#{d['rank']}</span></td>"
+            f"<td class='num'><b>{px_fmt}</b></td>"
+            f"<td class='num' style='color:{rcol}'>{d['ret24_pct']:+.1f}%</td>"
+            f"<td>{badge}</td></tr>"
+        )
+
+    # Trade Tab & Risk/TP/SL Tab
+    trade_rows = ""
+    risk_rows = ""
+    total_upnl = 0.0
+    total_sl_risk = 0.0
+    tkt = 2001
+    for a in PERP_6:
+        p = st["positions"].get(a)
+        d = diag[a]
+        if p:
+            s_lbl = "buy" if p["side"] > 0 else "sell"
+            s_cls = "tag-buy" if p["side"] > 0 else "tag-sell"
+            upnl = float(p.get("last_upnl", 0.0))
+            total_upnl += upnl
+            u_col = "#008000" if upnl >= 0 else "#c00000"
+            sl_usd = abs(p["entry_px"] - p["stop_px"]) * p["qty"]
+            total_sl_risk += sl_usd
+            sl_pct = abs(p["entry_px"] - p["stop_px"]) / max(p["entry_px"], 1e-9) * 100.0
+            fnd = float(p.get("funding_accrued", 0.0))
+            hrs_held = int(p.get("hours_held", 0))
+            trailed = bool(p.get("trail_active", False))
+            tp_lbl = f"Trail ON (-{p['trail_dist']*100:.1f}%)" if trailed else f"Trail @ {p['trail_act_px']:.4g}"
+            fmt = (lambda v: f"{v:,.4f}" if v < 5 else f"{v:,.2f}")
+            trade_rows += (
+                f"<tr><td><b>{a}</b></td><td class='num'>{tkt}</td><td>{p['entry_utc'][:16]}</td>"
+                f"<td><span class='{s_cls}'>{s_lbl}</span></td><td class='num'>{p['lev']:.2f}x (${p['notional']:,.0f})</td>"
+                f"<td class='num'>{fmt(p['entry_px'])}</td><td class='num' style='color:#b45309'><b>{fmt(p['stop_px'])}</b></td>"
+                f"<td class='num' style='color:#0f766e'>{tp_lbl}</td><td class='num'><b>{fmt(p.get('last_px', p['entry_px']))}</b></td>"
+                f"<td class='num'>{fnd:+.2f}</td><td class='num' style='color:{u_col};font-weight:700'>{upnl:+,.2f}</td></tr>"
+            )
+            risk_rows += (
+                f"<tr><td><b>{a}</b></td><td><span class='{s_cls}'>{s_lbl.upper()}</span></td>"
+                f"<td class='num'>{fmt(p['entry_px'])} → <b>{fmt(p.get('last_px', p['entry_px']))}</b></td>"
+                f"<td class='num' style='color:#c00000'><b>-${sl_usd:,.2f}</b> <span class='muted'>(@ {fmt(p['stop_px'])}, {sl_pct:.1f}%)</span>"
+                f"<div class='muted' style='font-size:10px'>Binance $10k scale: -${sl_usd*10:,.0f}</div></td>"
+                f"<td class='num' style='color:#008000'><b>{tp_lbl}</b> <span class='muted'>(Now: ${upnl:+,.2f})</span>"
+                f"<div class='muted' style='font-size:10px'>Held: {hrs_held}h / {MAX_HOLD_HOURS}h max</div></td>"
+                f"<td>Server-side STOP_MARKET + {p['trail_dist']*100:.1f}% trail after +{p['trail_act']*100:.1f}% gain, or 7d max hold.</td></tr>"
+            )
+            tkt += 1
+        else:
+            risk_rows += (
+                f"<tr><td><b>{a}</b></td><td><span class='tag-flat'>FLAT</span></td>"
+                f"<td class='num'>—</td><td class='num muted'>$0.00</td><td class='num muted'>$0.00</td>"
+                f"<td class='muted'>Waiting for all 5 Long or all 6 Short VWAP+OFI+Funding+Rank gates to align on 1H close.</td></tr>"
+            )
+
+    if not trade_rows:
+        trade_rows = "<tr><td colspan='11' style='text-align:center;color:#666;padding:12px'>No open perpetual positions — scanning 1H UTC closes across all 6 Binance USDS-M perps.</td></tr>"
+
+    # Signals & GO / NO-GO Matrix
+    sig_matrix_rows = ""
+    for a in PERP_6:
+        d = diag[a]
+        setups = d["setups"]
+        n_go_setups = sum(1 for _, _, _, chks in setups if all(ok for _, ok in chks))
+        n_no_setups = len(setups) - n_go_setups
+        total_conds = sum(len(chks) for _, _, _, chks in setups)
+        go_conds = sum(sum(1 for _, ok in chks if ok) for _, _, _, chks in setups)
+        no_conds = total_conds - go_conds
+        summary_badge = (
+            f"<span class='tag-buy'>{n_go_setups} GO</span> / <span class='tag-flat'>{n_no_setups} NO</span>"
+            f"<div class='muted' style='font-size:10px;margin-top:2px'>Checks: <b style='color:#008000'>{go_conds} GO</b> · <b style='color:#c00000'>{no_conds} NO</b></div>"
+        )
+        setup_lines = []
+        for reg_lbl, dir_lbl, name_lbl, chks in setups:
+            c_go = sum(1 for _, ok in chks if ok)
+            c_tot = len(chks)
+            all_ok = (c_go == c_tot)
+            dir_cls = "tag-buy" if dir_lbl == "LONG" else "tag-sell"
+            tally_col = "#008000" if all_ok else ("#b45309" if c_go >= c_tot - 1 else "#666")
+            status_pill = (
+                f"<span style='background:#008000;color:#fff;padding:0 4px;font-weight:700;font-size:9px'>GO ({c_go}/{c_tot})</span>"
+                if all_ok else
+                f"<span style='background:#e5e5e5;color:{tally_col};border:1px solid #bbb;padding:0 4px;font-weight:700;font-size:9px'>NO ({c_go}/{c_tot})</span>"
+            )
+            pills = " ".join(
+                f"<span style='display:inline-block;padding:0 4px;margin:1px 2px 1px 0;font-size:9.5px;font-family:Consolas,monospace;"
+                f"border:1px solid {'#16a34a' if ok else '#dc2626'};background:{'#dcfce7' if ok else '#fee2e2'};color:{'#166534' if ok else '#991b1b'}'>"
+                f"{'GO' if ok else 'NO'}: {html_lib.escape(lbl)}</span>"
+                for lbl, ok in chks
+            )
+            row_bg = "background:#f0fdf4;border-left:3px solid #16a34a;padding:2px 4px;margin-bottom:3px" if all_ok else "padding:1px 4px;margin-bottom:2px"
+            setup_lines.append(
+                f"<div style='{row_bg}'>{status_pill} <span class='{dir_cls}'>{dir_lbl}</span> <b>{html_lib.escape(name_lbl)}</b>: {pills}</div>"
+            )
+        lv_sig = d["live_sig"]
+        lv_cls = "tag-buy" if lv_sig == "LONG" else ("tag-sell" if lv_sig == "SHORT" else "tag-flat")
+        sig_matrix_rows += (
+            f"<tr><td style='vertical-align:top'><b>{a}</b><div class='muted' style='font-size:10px'>Rank #{d['rank']} · 7d {d['ret7d_pct']:+.1f}%</div>"
+            f"<div style='margin-top:3px'><span class='{lv_cls}'>{lv_sig}</span></div></td>"
+            f"<td style='vertical-align:top;white-space:nowrap'>{summary_badge}</td>"
+            f"<td style='vertical-align:top'>{''.join(setup_lines)}</td></tr>"
+        )
+
+    # Stats Tab (VWAP Stack + OFI + Funding + ATR)
+    stats_rows = ""
+    for a in PERP_6:
+        d = diag[a]
+        fmt = (lambda v: f"{v:,.4f}" if v < 5 else f"{v:,.2f}")
+        zcol = "#008000" if d["z_ofi24"] >= 0.8 else ("#c00000" if d["z_ofi24"] <= -0.8 else "#444")
+        fcol = "#c00000" if d["fund_z"] > 2.0 else ("#b45309" if d["fund_z"] < -1.0 else "#008000")
+        c48 = "#008000" if d["dist48_pct"] >= 0 else "#c00000"
+        c168 = "#008000" if d["dist168_pct"] >= 0 else "#c00000"
+        c504 = "#008000" if d["dist504_pct"] >= 0 else "#c00000"
+        stats_rows += (
+            f"<tr><td><b>{a}</b></td><td class='num'><b>#{d['rank']}</b></td>"
+            f"<td class='num'><b>${fmt(d['px'])}</b></td>"
+            f"<td class='num'>${fmt(d['vw48'])} <span style='color:{c48}'>({d['dist48_pct']:+.2f}%)</span></td>"
+            f"<td class='num'>${fmt(d['vw168'])} <span style='color:{c168}'>({d['dist168_pct']:+.2f}%)</span></td>"
+            f"<td class='num'>${fmt(d['vw504'])} <span style='color:{c504}'>({d['dist504_pct']:+.2f}%)</span></td>"
+            f"<td class='num' style='color:{zcol};font-weight:700'>{d['z_ofi24']:+.2f}</td>"
+            f"<td class='num' style='color:{fcol}'>{d['fund_z']:+.2f} <span class='muted'>({d['f_raw_bps']:+.1f}bp)</span></td>"
+            f"<td class='num'>{d['atr_pct']:.2f}% <span class='muted'>(SL={d['stop_pct']:.1f}%)</span></td></tr>"
+        )
+
+    # History & Journal
+    tr_rows = ""
+    if len(tr_df) > 0:
+        for _, r in tr_df.tail(40).iloc[::-1].iterrows():
+            pc = "#008000" if r["net_pnl"] >= 0 else "#c00000"
+            sc = "tag-buy" if r["side"] == "LONG" else "tag-sell"
+            tr_rows += (
+                f"<tr><td class='num'>#{int(r['trade_id'])}</td><td><b>{r['asset']}</b></td><td><span class='{sc}'>{r['side'].lower()}</span></td>"
+                f"<td>{r['entry_utc']}</td><td>{r['exit_utc']}</td><td class='num'>{r['entry_px']:.4g}</td><td class='num'>{r['exit_px']:.4g}</td>"
+                f"<td class='num' style='color:{pc};font-weight:700'>{r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td><td>{r['exit_reason']}</td></tr>"
+            )
+    else:
+        tr_rows = "<tr><td colspan='9' style='text-align:center;color:#666;padding:12px'>No closed perp deals yet — open trades appear in the Trade tab.</td></tr>"
+
+    evs = st.get("history_events", [])
+    journal_rows = "".join(f"<tr><td style='font-family:Consolas,monospace;font-size:11px'>{html_lib.escape(str(e))}</td></tr>" for e in evs[-30:][::-1])
+    if not journal_rows:
+        journal_rows = "<tr><td class='muted'>L8-H22_ZERO_RUIN 1H EA initialized. Scanning all 6 Binance USDS-M perpetuals every hour...</td></tr>"
+
+    # MT5 Black & Lime Equity Chart + Mean z_ofi24 Sub-Window
+    plot_src = eq_df if len(eq_df) >= 10 else intra_df
+    plot_mode = "D1" if len(eq_df) >= 10 else "H1"
+    svg_chart = "<div style='color:#00ff00;font-family:Consolas,monospace;padding:30px;text-align:center'>Waiting for chart bars...</div>"
+    if len(plot_src) >= 2:
+        vals = plot_src["equity"].to_numpy(dtype=float)
+        zvals = plot_src["mean_z_ofi"].to_numpy(dtype=float) if "mean_z_ofi" in plot_src.columns else np.full(len(vals), mean_z_ofi)
+        mn = min(float(np.min(vals)), 1000.0) - 2.0
+        mx = max(float(np.max(vals)), 1000.0) + 2.0
+        if mx - mn < 8.0:
+            mid = 0.5 * (mx + mn)
+            mn, mx = mid - 4.0, mid + 4.0
+        W, H, pL, pR, pT = 920, 290, 12, 62, 22
+        eqH, gapH, zH = 165, 16, 65
+        vTop = pT + eqH + gapH
+        x_of = lambda i: pL + (i / (len(vals) - 1)) * (W - pL - pR)
+        y_eq = lambda v: pT + (1.0 - (v - mn) / (mx - mn)) * eqH
+        y_zo = lambda v: vTop + (1.0 - (max(-2.5, min(2.5, v)) + 2.5) / 5.0) * zH
+
+        grid = ""
+        for k in range(5):
+            gv = mn + (k / 4.0) * (mx - mn)
+            gy = y_eq(gv)
+            grid += f"<line x1='{pL}' y1='{gy:.1f}' x2='{W-pR}' y2='{gy:.1f}' stroke='#1e361e' stroke-dasharray='2,3'/>"
+            grid += f"<text x='{W-pR+5}' y='{gy+3:.1f}' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>{gv:,.2f}</text>"
+        for k in range(6):
+            gx = pL + (k / 5.0) * (W - pL - pR)
+            grid += f"<line x1='{gx:.1f}' y1='{pT}' x2='{gx:.1f}' y2='{vTop+zH}' stroke='#1a2e1a' stroke-dasharray='2,3'/>"
+
+        y1k = y_eq(1000.0)
+        pts_eq = " ".join(f"{x_of(i):.1f},{y_eq(v):.1f}" for i, v in enumerate(vals))
+        pts_zo = " ".join(f"{x_of(i):.1f},{y_zo(v):.1f}" for i, v in enumerate(zvals))
+        y_p08, y_0, y_m08 = y_zo(0.80), y_zo(0.0), y_zo(-0.80)
+        t_col = "date" if "date" in plot_src.columns else "ts_trt"
+        t0_s, t1_s = str(plot_src[t_col].iloc[0]), str(plot_src[t_col].iloc[-1])
+
+        svg_chart = (
+            f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto;display:block;background:#000000'>"
+            f"{grid}"
+            f"<line x1='{pL}' y1='{y1k:.1f}' x2='{W-pR}' y2='{y1k:.1f}' stroke='#008800' stroke-dasharray='5,3' stroke-width='1.1'/>"
+            f"<rect x='{W-pR+2}' y='{y_eq(vals[-1])-7:.1f}' width='58' height='14' fill='#00a000'/>"
+            f"<text x='{W-pR+5}' y='{y_eq(vals[-1])+3:.1f}' fill='#000' font-size='10' font-weight='700' font-family='Consolas,monospace'>{vals[-1]:,.2f}</text>"
+            f"<polyline fill='none' stroke='#00ff00' stroke-width='2' points='{pts_eq}'/>"
+            f"<circle cx='{x_of(len(vals)-1):.1f}' cy='{y_eq(vals[-1]):.1f}' r='3.5' fill='#00ff00'/>"
+            f"<text x='{pL+4}' y='14' fill='#00ff00' font-size='11' font-family='Consolas,monospace'>H22_PERP6,{plot_mode}  Start:1000.00  High:{np.max(vals):,.2f}  Low:{np.min(vals):,.2f}  Now:{vals[-1]:,.2f}</text>"
+            f"<line x1='{pL}' y1='{vTop-6}' x2='{W-pR}' y2='{vTop-6}' stroke='#555' stroke-width='1'/>"
+            f"<line x1='{pL}' y1='{y_p08:.1f}' x2='{W-pR}' y2='{y_p08:.1f}' stroke='#16a34a' stroke-dasharray='4,3' stroke-width='1'/>"
+            f"<line x1='{pL}' y1='{y_0:.1f}' x2='{W-pR}' y2='{y_0:.1f}' stroke='#444' stroke-width='0.8'/>"
+            f"<line x1='{pL}' y1='{y_m08:.1f}' x2='{W-pR}' y2='{y_m08:.1f}' stroke='#ef4444' stroke-dasharray='4,3' stroke-width='1'/>"
+            f"<text x='{W-pR+5}' y='{y_p08+3:.1f}' fill='#22c55e' font-size='9' font-family='Consolas,monospace'>+0.8</text>"
+            f"<text x='{W-pR+5}' y='{y_m08+3:.1f}' fill='#ef4444' font-size='9' font-family='Consolas,monospace'>-0.8</text>"
+            f"<polyline fill='none' stroke='#38bdf8' stroke-width='1.8' points='{pts_zo}'/>"
+            f"<text x='{pL+4}' y='{vTop+10}' fill='#38bdf8' font-size='10' font-family='Consolas,monospace'>MEAN_zOFI24(PERP_6) {mean_z_ofi:+.3f}  [&gt;=+0.80 Buy Flow | &lt;=-0.80 Sell Flow]</text>"
+            f"<text x='{pL+4}' y='{H-5}' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>{t0_s}</text>"
+            f"<text x='{W-pR-140}' y='{H-5}' fill='#9fb89f' font-size='10' font-family='Consolas,monospace'>{t1_s}</text>"
+            f"</svg>"
+        )
+
+    # Binance Testnet Sidebar Box
+    bin_bar_txt = ""
+    if binance_summary:
+        bu = binance_summary["upnl"]
+        bu_col = "#008000" if bu >= 0 else "#c00000"
+        bin_box = (
+            f"<div class='pane' style='margin-top:6px'>"
+            f"<div class='pane-hdr'><span>Broker Mirror: Binance Futures Testnet</span><span style='color:#008000'>● LIVE</span></div>"
+            f"<div class='nav-body'>"
+            f"<div class='kv'><span>Margin Equity</span><b>${binance_summary['equity']:,.2f}</b></div>"
+            f"<div class='kv'><span>Unrealized P&amp;L</span><b style='color:{bu_col}'>${bu:+,.2f}</b></div>"
+            f"<div class='kv'><span>Available USDT</span><b>${binance_summary['available']:,.2f}</b></div>"
+            f"<div class='kv'><span>Sizing Cap</span><b>$10,000 Base (STOP_MARKET ON)</b></div>"
+            f"</div></div>"
+        )
+        bin_bar_txt = f"<span><b>Binance Testnet:</b> <b style='color:#000080'>${binance_summary['equity']:,.2f}</b> (<b style='color:{bu_col}'>{bu:+,.2f}</b>)</span>"
+    else:
+        bin_box = (
+            "<div class='pane' style='margin-top:6px'>"
+            "<div class='pane-hdr'><span>Broker Mirror: Binance Futures Testnet</span><span style='color:#b45309'>STANDBY</span></div>"
+            "<div class='nav-body muted' style='font-size:10px'>Add <b>BINANCE_TESTNET_API_KEY</b> &amp; <b>BINANCE_TESTNET_API_SECRET</b> in GitHub Secrets to mirror $10,000 paper perps + server-side stops live.</div></div>"
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    now_trt_str = now_utc.astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
+    iso_utc = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    roi = (st["equity"] / st["start_capital"] - 1.0) * 100.0
+    dd = (st["equity"] / max(st["peak_equity"], 1e-9) - 1.0) * 100.0
+    eq_col = "#008000" if roi >= 0 else "#c00000"
+
+    html = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="300">
+<title>MetaTrader 5 — L8-H22_ZERO_RUIN Crypto Perps 1H</title>
+<style>
+  *{{box-sizing:border-box}}
+  body{{font-family:Tahoma,'Segoe UI',Arial,sans-serif;font-size:12px;background:#d4d0c8;color:#111;margin:0;padding:0}}
+  .mt5-win{{max-width:1440px;margin:0 auto;border:2px solid #404040;background:#d4d0c8;box-shadow:0 4px 16px rgba(0,0,0,.35)}}
+  .win-switcher{{background:#1e293b;color:#cbd5e1;padding:4px 8px;display:flex;gap:6px;align-items:center;border-bottom:2px solid #0f172a;font-size:11px;flex-wrap:wrap}}
+  .win-btn{{padding:4px 10px;border:1px solid #475569;background:#334155;color:#e2e8f0;text-decoration:none;font-weight:700;border-radius:2px}}
+  .win-btn:hover{{background:#475569}}
+  .win-btn.active{{background:#00ff00;color:#000;border-color:#00cc00}}
+  .titlebar{{background:linear-gradient(90deg,#0a246a,#3a6ea5);color:#fff;padding:5px 10px;font-weight:700;display:flex;justify-content:space-between;align-items:center;font-size:12px}}
+  .toolbar{{background:#ece9d8;border-bottom:1px solid #808080;padding:4px 10px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:11px}}
+  .tb-pill{{background:#fff;border:1px solid #808080;padding:2px 7px;font-family:Consolas,monospace;font-weight:700}}
+  .workspace{{display:grid;grid-template-columns:300px 1fr;gap:6px;padding:6px;background:#808080}}
+  @media(max-width:980px){{.workspace{{grid-template-columns:1fr}}}}
+  .pane{{background:#fff;border:1px solid #404040;display:flex;flex-direction:column}}
+  .pane-hdr{{background:#ece9d8;border-bottom:1px solid #808080;padding:3px 7px;font-weight:700;font-size:11px;color:#111;display:flex;justify-content:space-between}}
+  .pane-body{{padding:0;overflow:auto}}
+  .nav-body{{padding:6px 8px;background:#faf9f5;font-size:11px}}
+  .kv{{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dotted #d0cdc0}}
+  table{{width:100%;border-collapse:collapse;font-size:11px}}
+  th{{background:#ece9d8;border-bottom:1px solid #808080;border-right:1px solid #c0c0c0;padding:4px 6px;text-align:left;font-weight:700;color:#222;white-space:nowrap}}
+  td{{border-bottom:1px solid #e6e6e6;border-right:1px solid #efefef;padding:4px 6px;vertical-align:middle}}
+  tr:nth-child(even) td{{background:#f8f8f5}}
+  .num{{text-align:right;font-family:Consolas,monospace}}
+  .muted{{color:#666}}
+  .tag-buy{{background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;padding:0 5px;font-weight:700;font-size:10px}}
+  .tag-sell{{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:0 5px;font-weight:700;font-size:10px}}
+  .tag-flat{{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;padding:0 5px;font-weight:700;font-size:10px}}
+  .toolbox{{margin:0 6px 6px 6px;border:1px solid #404040;background:#fff}}
+  .tb-pane{{display:none;max-height:420px;overflow:auto}}
+  .tb-pane.active{{display:block}}
+  .mt5-tabs{{background:#d4d0c8;border-top:1px solid #808080;padding:3px 6px 0 6px;display:flex;gap:3px;flex-wrap:wrap}}
+  .mt5-tab{{background:#d4d0c8;border:1px solid #808080;border-bottom:none;padding:4px 12px;cursor:pointer;font-size:11px;font-family:Tahoma,sans-serif;color:#222}}
+  .mt5-tab.active{{background:#fff;font-weight:700;color:#000;position:relative;top:1px;padding-bottom:5px}}
+  .summary-bar{{background:#ece9d8;border-top:1px solid #808080;padding:4px 8px;font-family:Consolas,monospace;font-size:11px;font-weight:700;display:flex;gap:16px;flex-wrap:wrap}}
+  .statusbar{{background:#d4d0c8;border-top:1px solid #808080;padding:3px 10px;font-size:11px;display:flex;justify-content:space-between;color:#222;flex-wrap:wrap;gap:8px}}
+  .sb-cell{{border-left:1px solid #999;padding-left:8px}}
+</style></head><body>
+<div class="mt5-win">
+  <div class="win-switcher">
+    <span style="font-weight:700;color:#94a3b8;margin-right:4px">TERMINAL WINDOWS:</span>
+    <a class="win-btn" href="index.html">Window 1: TF4-VTR-CHAMP · TradFi (Alpaca $10k)</a>
+    <a class="win-btn active" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Binance Testnet $10k)</a>
+  </div>
+  <div class="titlebar">
+    <span>MetaTrader 5 — L8-H22_ZERO_RUIN · PERP_6 1H (VWAP + Real OFI + Funding)</span>
+    <span>Updated: {now_trt_str} <span id="ageBadge" style="color:#fde047">(live)</span> · Feed: {src_lbl}</span>
+  </div>
+  <div class="toolbar">
+    <span><b>Mean zOFI24:</b> <span class="tb-pill" style="color:{'#008000' if mean_z_ofi>=0.8 else ('#c00000' if mean_z_ofi<=-0.8 else '#0f172a')}">{mean_z_ofi:+.3f}</span></span>
+    <span><b>1H Signal Bar:</b> <b>{st.get('last_bar_utc','—')}</b></span>
+    <span><b>Open Perps:</b> <b>{len(st['positions'])} / 6</b> ({gross_lev:.2f}x / 4.00x cap)</span>
+    <span><b>Idle Cash:</b> <b style="color:#008000">${idle_cash_1k:,.2f}</b> (Free Margin: <b>${free_margin_1k:,.0f}</b>)</span>
+    {bin_bar_txt}
+  </div>
+
+  <div class="workspace">
+    <div>
+      <div class="pane">
+        <div class="pane-hdr"><span>Market Watch: PERP_6 (24/7)</span><span>24h %</span></div>
+        <div class="pane-body">
+          <table><thead><tr><th>Coin</th><th class="num">Price</th><th class="num">24h</th><th>Pos</th></tr></thead>
+          <tbody>{mw_rows}</tbody></table>
+        </div>
+      </div>
+
+      <div class="pane" style="margin-top:6px">
+        <div class="pane-hdr"><span>Account &amp; Idle Cash ($1,000 Ledger)</span><span>4x Cap</span></div>
+        <div class="nav-body">
+          <div class="kv"><span>Balance (Cash)</span><b>${st['cash']:,.2f}</b></div>
+          <div class="kv"><span>Equity</span><b style="color:{eq_col}">${st['equity']:,.2f} ({roi:+.2f}%)</b></div>
+          <div class="kv"><span>Idle Cash (Free)</span><b style="color:#008000">${idle_cash_1k:,.2f}</b></div>
+          <div class="kv"><span>Margin Used (25%)</span><b>${used_margin_1k:,.2f}</b></div>
+          <div class="kv"><span>Gross Leverage</span><b>{gross_lev:.2f}x / 4.00x</b></div>
+          <div class="kv"><span>Drawdown / Throttle</span><b>{dd:.2f}% {'(0.55x ON)' if dd <= -18.0 else '(1.00x)'}</b></div>
+          <div class="kv"><span>Total Fees / Funding</span><b>-${st['total_fees']:.2f} / {st['total_funding']:+.2f}</b></div>
+        </div>
+      </div>
+
+      {bin_box}
+    </div>
+
+    <div class="pane">
+      <div class="pane-hdr"><span>H22_PERP6, {plot_mode} — Paper Equity &amp; Real Order-Flow Imbalance (zOFI24)</span><span>Last 1H Close: {st.get('last_bar_utc','—')}</span></div>
+      <div class="pane-body" style="background:#000;padding:2px">{svg_chart}</div>
+    </div>
+  </div>
+
+  <div class="toolbox">
+    <div class="pane-hdr"><span>Toolbox — L8-H22_ZERO_RUIN Live Execution &amp; Risk</span><span>Total Stop Risk: -${total_sl_risk:,.2f} ($10k: -${total_sl_risk*10:,.0f})</span></div>
+
+    <div id="tTrade" class="tb-pane active">
+      <table>
+        <thead><tr><th>Symbol</th><th class="num">Ticket</th><th>Entry UTC</th><th>Type</th><th class="num">Volume (Lev)</th><th class="num">Entry</th><th class="num">S / L</th><th class="num">Trail / TP</th><th class="num">Live Price</th><th class="num">Funding</th><th class="num">Profit ($)</th></tr></thead>
+        <tbody>{trade_rows}</tbody>
+      </table>
+      <div class="summary-bar">
+        <span>Balance: ${st['cash']:,.2f}</span>
+        <span>Equity: ${st['equity']:,.2f}</span>
+        <span>Idle Cash: ${idle_cash_1k:,.2f}</span>
+        <span>Margin Used: ${used_margin_1k:,.2f}</span>
+        <span>Free Margin: ${free_margin_1k:,.0f}</span>
+        <span style="margin-left:auto;color:{'#008000' if total_upnl>=0 else '#c00000'}">Floating P/L: ${total_upnl:+,.2f}</span>
+      </div>
+    </div>
+
+    <div id="tSignals" class="tb-pane">
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">1. Locked L8-H22_ZERO_RUIN Rules (1H Closed UTC Bar · Risk 2.8%/trade · Max 1.5x/coin · 4.0x port)</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px 8px;background:#eceae0;border-bottom:1px solid #999;font-size:10.5px">
+        <div style="border:1px solid #16a34a;background:#f0fdf4;padding:5px 8px"><b style="color:#166534">LONG ENTRY (5/5 GO):</b> Close &gt; VWAP(48h) &amp; VWAP(48h) &gt; VWAP(168h) &amp; zOFI(24h) &gt;= +0.80 &amp; 7d Rank &lt;= 4 &amp; FundZ &lt;= +2.0</div>
+        <div style="border:1px solid #dc2626;background:#fef2f2;padding:5px 8px"><b style="color:#991b1b">SHORT ENTRY (6/6 GO):</b> Close &lt; VWAP(48h) &amp; VWAP(48h) &lt; VWAP(168h) &amp; VWAP(168h) &lt; VWAP(504h) &amp; zOFI(24h) &lt;= -0.80 &amp; 7d Rank &gt;= 3 &amp; FundZ &gt;= -1.0</div>
+      </div>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">2. Signal GO / NO-GO Checklist Per Perpetual (Live 1H Close)</div>
+      <table>
+        <thead><tr><th>Perpetual</th><th>GO / NO Count</th><th>All Long &amp; Short Gate Checks</th></tr></thead>
+        <tbody>{sig_matrix_rows}</tbody>
+      </table>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">3. Current Positions — Exact Stop-Loss ($) &amp; Trailing Stop Rules</div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Type</th><th class="num">Entry → Live</th><th class="num">Stop-Loss ($ Risk)</th><th class="num">Trailing Stop &amp; Hold</th><th>Auto-Exit Rule</th></tr></thead>
+        <tbody>{risk_rows}</tbody>
+      </table>
+    </div>
+
+    <div id="tStats" class="tb-pane">
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">PERP_6 Institutional Microstructure Stats — VWAP Stack (48h / 168h / 504h), Real OFI, 8h Funding &amp; 14d ATR</div>
+      <table>
+        <thead><tr><th>Perpetual</th><th class="num">7d Rank</th><th class="num">Live Price</th><th class="num">VWAP 48h (%)</th><th class="num">VWAP 168h (%)</th><th class="num">VWAP 504h (%)</th><th class="num">zOFI 24h</th><th class="num">Funding Z (8h)</th><th class="num">14d ATR (2x SL)</th></tr></thead>
+        <tbody>{stats_rows}</tbody>
+      </table>
+    </div>
+
+    <div id="tHistory" class="tb-pane">
+      <table>
+        <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Entry UTC</th><th>Exit UTC</th><th class="num">Entry Px</th><th class="num">Exit Px</th><th class="num">Profit (ROI)</th><th>Reason</th></tr></thead>
+        <tbody>{tr_rows}</tbody>
+      </table>
+    </div>
+
+    <div id="tJournal" class="tb-pane">
+      <table>
+        <thead><tr><th>Execution &amp; Binance Testnet Journal (Newest First)</th></tr></thead>
+        <tbody>{journal_rows}</tbody>
+      </table>
+    </div>
+
+    <div class="mt5-tabs">
+      <button class="mt5-tab active" onclick="mtTab('tTrade',this)">Trade ({len(st['positions'])})</button>
+      <button class="mt5-tab" onclick="mtTab('tSignals',this)">Signals, GO/NO &amp; TP/SL ($)</button>
+      <button class="mt5-tab" onclick="mtTab('tStats',this)">Stats (VWAP &amp; OFI)</button>
+      <button class="mt5-tab" onclick="mtTab('tHistory',this)">History ({st['total_trades']})</button>
+      <button class="mt5-tab" onclick="mtTab('tJournal',this)">Journal</button>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span class="sb-cell">● Connected (Cloud Autopilot · 24/7 Crypto Perps 1H)</span>
+    <span class="sb-cell">Strategy: L8-H22_ZERO_RUIN ($1,000 Ledger · $10,000 Binance Futures Testnet Mirror)</span>
+    <span class="sb-cell">Server-Side STOP_MARKET: {'ARMED' if binance_summary else 'STANDBY'}</span>
+  </div>
+</div>
+<script>
+function mtTab(id, btn){{
+  document.querySelectorAll('.tb-pane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.mt5-tab').forEach(b=>b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+}}
+(function(){{
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("{iso_utc}")) / 60000));
+  const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
+  const el = document.getElementById("ageBadge");
+  if (el) el.textContent = txt;
+}})();
+</script>
+</body></html>"""
+
+    with open(H22_HTML, "w", encoding="utf-8") as f:
+        f.write(html)
+
+
+# ---------------------------------------------------------------------------
+# MAIN 1H CLOSED-BAR + LIVE STEP ENGINE
+# ---------------------------------------------------------------------------
+def run_h22_step(use_binance: bool = False):
+    print("Fetching live PERP_6 1H klines (real OFI) & 8h funding...")
+    aligned, fund_map, live_px, src_lbl = fetch_all_perp_data()
+    ctx = compute_h22_context(aligned, fund_map)
+    n_bars = ctx["n_bars"]
+    ref = aligned["BTCUSDT"]
+
+    st = load_state()
+    last_b = st.get("last_bucket")
+    if last_b is None:
+        todo_bars = [n_bars - 1]
+    else:
+        todo_bars = [t for t in range(720, n_bars) if int(ref["bucket"][t]) > int(last_b)]
+
+    all_events: List[str] = []
+    for t in todo_bars:
+        b_id = int(ref["bucket"][t])
+        ts_end_min = int(ref["ts_end"][t])
+        bar_utc_str = datetime.fromtimestamp(ts_end_min * 60, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        d_t = int(ref["utc_date"][t])
+
+        # 1. Manage existing open positions on closed 1H bar `t` (stops, trail, 8h funding, 168h max hold)
+        for a in list(st["positions"].keys()):
+            pos = st["positions"][a]
+            h_i = float(aligned[a]["h"][t])
+            l_i = float(aligned[a]["l"][t])
+            c_i = float(aligned[a]["c"][t])
+            side = int(pos["side"])
+            pos["hours_held"] = int(pos.get("hours_held", 0)) + 1
+
+            # Check 8h funding print inside this hour (at 00:00, 08:00, 16:00 UTC)
+            bar_hr = datetime.fromtimestamp(ts_end_min * 60, tz=timezone.utc).hour
+            if bar_hr in (0, 8, 16):
+                ft, fr = fund_map[a]
+                fidx = int(np.searchsorted(ft, ts_end_min, side="right")) - 1
+                if fidx >= 0:
+                    rate = float(fr[fidx])
+                    # Long pays positive funding, Short receives positive funding
+                    f_pnl = -side * float(pos["notional"]) * rate
+                    st["cash"] += f_pnl
+                    st["total_funding"] += f_pnl
+                    pos["funding_accrued"] = float(pos.get("funding_accrued", 0.0)) + f_pnl
+
+            # Conservative SL check first on bar `t`
+            stopped = (side == 1 and l_i <= pos["stop_px"]) or (side == -1 and h_i >= pos["stop_px"])
+            max_held = pos["hours_held"] >= MAX_HOLD_HOURS
+            if stopped or max_held:
+                exit_px = float(pos["stop_px"]) if stopped else c_i
+                reason = ("TRAIL_STOP" if pos.get("trail_active") else "STOP_LOSS") if stopped else "MAX_HOLD_7D"
+                gross = side * float(pos["qty"]) * (exit_px - float(pos["entry_px"]))
+                exit_fee = float(pos["notional"]) * (ONE_WAY_FEE[a] + (STOP_SLIP if stopped else 0.0))
+                fnd_tot = float(pos.get("funding_accrued", 0.0))
+                net = gross - exit_fee - float(pos["entry_fee"]) + fnd_tot
+                st["cash"] += gross - exit_fee
+                st["realized_pnl"] += net
+                st["total_fees"] += exit_fee
+                st["total_trades"] += 1
+                if net > 0:
+                    st["wins"] += 1
+                append_trade_csv({
+                    "trade_id": st["total_trades"], "asset": a,
+                    "side": "LONG" if side == 1 else "SHORT",
+                    "entry_utc": pos["entry_utc"], "exit_utc": bar_utc_str,
+                    "entry_px": round(pos["entry_px"], 6), "exit_px": round(exit_px, 6),
+                    "qty": round(pos["qty"], 6), "notional": round(pos["notional"], 2),
+                    "gross_pnl": round(gross, 2), "fees": round(exit_fee + pos["entry_fee"], 2),
+                    "funding": round(fnd_tot, 2), "net_pnl": round(net, 2),
+                    "roi_pct": round(net / max(pos["notional"], 1e-9) * 100.0, 2), "exit_reason": reason,
+                })
+                del st["positions"][a]
+                all_events.append(f"[{bar_utc_str}] {reason} {a} @ ${exit_px:.4g} (Net ${net:+.2f})")
+                continue
+
+            # Update causal trailing stop strictly AFTER bar `t` stop check
+            if side == 1:
+                pos["peak_px"] = max(float(pos.get("peak_px", pos["entry_px"])), h_i)
+                if (pos["peak_px"] / pos["entry_px"] - 1.0) >= pos["trail_act"]:
+                    pos["trail_active"] = True
+                    cand = pos["peak_px"] * (1.0 - pos["trail_dist"])
+                    if cand > pos["stop_px"]:
+                        pos["stop_px"] = cand
+            else:
+                pos["peak_px"] = min(float(pos.get("peak_px", pos["entry_px"])), l_i)
+                if (1.0 - pos["peak_px"] / pos["entry_px"]) >= pos["trail_act"]:
+                    pos["trail_active"] = True
+                    cand = pos["peak_px"] * (1.0 + pos["trail_dist"])
+                    if cand < pos["stop_px"]:
+                        pos["stop_px"] = cand
+
+        # Mark-to-market equity before new entries on bar `t`
+        upnl_pre = 0.0
+        for a, pos in st["positions"].items():
+            px_t = float(aligned[a]["c"][t])
+            pos["last_px"] = px_t
+            pos["last_upnl"] = int(pos["side"]) * float(pos["qty"]) * (px_t - float(pos["entry_px"]))
+            upnl_pre += pos["last_upnl"]
+        st["equity"] = st["cash"] + upnl_pre
+        st["peak_equity"] = max(st["peak_equity"], st["equity"])
+        dd_now = (st["equity"] / max(st["peak_equity"], 1e-9) - 1.0)
+        dd_mult = DD_MULT if dd_now <= DD_THRESH else 1.0
+
+        # 2. Evaluate exact locked L8-H22_ZERO_RUIN entries on closed bar `t`
+        if ctx["mom_valid"][t]:
+            cur_notl = sum(float(p["notional"]) for p in st["positions"].values())
+            max_notl = st["equity"] * MAX_PORT_LEV
+            for a in PERP_6:
+                if a in st["positions"]:
+                    continue
+                c_t = float(aligned[a]["c"][t])
+                fa = ctx["feats"][a]
+                vw48, vw168, vw504 = fa["vw48"][t], fa["vw168"][t], fa["vw504"][t]
+                zo, fz = fa["z_ofi24"][t], fa["fund_z"][t]
+                rk = int(ctx["ranks"][a][t])
+                if not (np.isfinite(vw48) and np.isfinite(vw168) and np.isfinite(vw504) and np.isfinite(zo) and np.isfinite(fz)):
+                    continue
+
+                side = 0
+                if c_t > vw48 and vw48 > vw168 and zo >= 0.80 and rk <= 4 and fz <= 2.0:
+                    side = 1
+                elif c_t < vw48 and vw48 < vw168 and vw168 < vw504 and zo <= -0.80 and rk >= 3 and fz >= -1.0:
+                    side = -1
+                if side == 0:
+                    continue
+
+                atr = max(float(ctx["d_atrs"][a].get(d_t, 0.04)), 0.005)
+                stop_dist = 2.0 * atr
+                trail_dist = 2.5 * atr
+                trail_act = 1.2 * atr
+                lev = min(MAX_ASSET_LEV, RISK_BUDGET / stop_dist) * dd_mult
+                alloc_notl = min(st["equity"] * lev, max(0.0, max_notl - cur_notl))
+                if alloc_notl < MIN_NOTIONAL[a]:
+                    continue
+
+                entry_fee = alloc_notl * ONE_WAY_FEE[a]
+                st["cash"] -= entry_fee
+                st["total_fees"] += entry_fee
+                qty = alloc_notl / c_t
+                stop_px = c_t * (1.0 - side * stop_dist)
+                trail_act_px = c_t * (1.0 + side * trail_act)
+                st["positions"][a] = {
+                    "side": side, "entry_utc": bar_utc_str, "entry_px": c_t, "last_px": c_t,
+                    "peak_px": c_t, "last_upnl": 0.0, "stop_px": stop_px, "trail_act_px": trail_act_px,
+                    "stop_dist": stop_dist, "trail_dist": trail_dist, "trail_act": trail_act,
+                    "trail_active": False, "qty": qty, "notional": alloc_notl,
+                    "lev": alloc_notl / max(st["equity"], 1e-9), "entry_fee": entry_fee,
+                    "funding_accrued": 0.0, "hours_held": 0,
+                }
+                cur_notl += alloc_notl
+                px_s = f"{c_t:,.2f}" if c_t >= 5 else f"{c_t:.4f}"
+                sp_s = f"{stop_px:,.2f}" if stop_px >= 5 else f"{stop_px:.4f}"
+                all_events.append(
+                    f"[{bar_utc_str}] OPEN {'LONG' if side==1 else 'SHORT'} {a} @ ${px_s} | "
+                    f"${alloc_notl:,.0f} ({alloc_notl/st['equity']:.2f}x) | Stop ${sp_s} | zOFI={zo:+.2f} Rk=#{rk}"
+                )
+
+        st["last_bucket"] = b_id
+        st["last_bar_utc"] = bar_utc_str
+
+    # 3. Live mark-to-market using latest live prices
+    upnl_live = 0.0
+    for a, pos in st["positions"].items():
+        px_l = live_px[a]
+        pos["last_px"] = px_l
+        pos["last_upnl"] = int(pos["side"]) * float(pos["qty"]) * (px_l - float(pos["entry_px"]))
+        upnl_live += pos["last_upnl"]
+    st["equity"] = st["cash"] + upnl_live
+    st["peak_equity"] = max(st["peak_equity"], st["equity"])
+
+    diag, mean_z_ofi = build_h22_diagnostics(ctx, live_px)
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    append_equity_csv({
+        "date": today_utc, "equity": round(st["equity"], 2), "cash": round(st["cash"], 2),
+        "upnl": round(upnl_live, 2),
+        "drawdown_pct": round((st["equity"] / max(st["peak_equity"], 1e-9) - 1.0) * 100.0, 2),
+        "gross_lev": round(sum(p["lev"] for p in st["positions"].values()), 3),
+        "open_pos": len(st["positions"]), "mean_z_ofi": round(mean_z_ofi, 4),
+    })
+
+    # 4. Reconcile real Binance Futures Testnet ($10,000 scale = 10x $1k ledger)
+    binance_summary = None
+    if use_binance:
+        b_key = os.environ.get("BINANCE_TESTNET_API_KEY", "").strip()
+        b_sec = os.environ.get("BINANCE_TESTNET_API_SECRET", "").strip()
+        if b_key and b_sec:
+            print("Reconciling live perpetual positions & server-side STOP_MARKET with Binance Futures Testnet...")
+            broker = BinanceTestnetBroker(b_key, b_sec)
+            binance_summary, b_logs = broker.reconcile(st, live_px)
+            for l in b_logs:
+                print(f"  {l}")
+            if b_logs:
+                all_events.extend([f"[BINANCE] {x}" for x in b_logs if "OPEN" in x or "CLOSED" in x or "BUY" in x or "SELL" in x or "Armed" in x])
+
+    if all_events:
+        st["history_events"] = (st.get("history_events", []) + all_events)[-100:]
+    save_state(st)
+    append_intraday_csv(datetime.now(timezone.utc).astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT"), st["equity"], mean_z_ofi)
+    build_h22_dashboard(st, diag, mean_z_ofi, src_lbl, binance_summary=binance_summary)
+    print(f"[H22 1H LIVE] Bar={st.get('last_bar_utc')} | Feed={src_lbl} | Open={len(st['positions'])} | Eq=${st['equity']:,.2f} | Mean zOFI={mean_z_ofi:+.3f}")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--binance", action="store_true", help="Mirror orders & server-side stops to Binance Futures Testnet ($10k base)")
+    args = ap.parse_args()
+    run_h22_step(use_binance=args.binance)

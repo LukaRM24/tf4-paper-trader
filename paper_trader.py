@@ -875,9 +875,18 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
   .summary-bar{{background:#ece9d8;border-top:1px solid #999;padding:5px 8px;display:flex;flex-wrap:wrap;gap:14px;font-family:Consolas,monospace;font-size:11px;font-weight:700;color:#111}}
   .statusbar{{background:#ece9d8;border-top:1px solid #aca899;padding:3px 8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11px;color:#333}}
   .sb-cell{{border:1px inset #bbb;padding:1px 7px;background:#f4f3ec}}
+  .win-switcher{{background:#1e293b;color:#cbd5e1;padding:4px 8px;display:flex;gap:6px;align-items:center;border-bottom:2px solid #0f172a;font-size:11px;flex-wrap:wrap}}
+  .win-btn{{padding:4px 10px;border:1px solid #475569;background:#334155;color:#e2e8f0;text-decoration:none;font-weight:700;border-radius:2px}}
+  .win-btn:hover{{background:#475569}}
+  .win-btn.active{{background:#00ff00;color:#000;border-color:#00cc00}}
   @media(max-width:860px){{.workspace{{grid-template-columns:1fr}}}}
 </style></head><body>
 <div class="mt5-win">
+  <div class="win-switcher">
+    <span style="font-weight:700;color:#94a3b8;margin-right:4px">TERMINAL WINDOWS:</span>
+    <a class="win-btn active" href="index.html">Window 1: TF4-VTR-CHAMP · TradFi (Alpaca $10k)</a>
+    <a class="win-btn" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Binance Testnet $10k)</a>
+  </div>
   <div class="titlebar">
     <div>▣ TF4-VTR-CHAMP — MetaTrader 5 Cloud Paper Terminal (Trial N=11)</div>
     <div style="font-family:Consolas,monospace;font-weight:400;font-size:11px">
