@@ -304,10 +304,12 @@ def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i:
 
     out = {}
     for asset, proxy in ASSET_TO_PROXY.items():
-        c = aligned[proxy]["c"].iloc[: last_i + 1]
+        df_a = aligned[proxy].iloc[: last_i + 1]
+        c = df_a["c"]
         px = float(live_px_map.get(asset, c.iloc[-1]))
         s50 = float(c.rolling(50, min_periods=50).mean().iloc[-1])
         s200 = float(c.rolling(200, min_periods=100).mean().iloc[-1])
+        adr5 = float(np.clip(((df_a["h"] - df_a["l"]) / c).rolling(5, min_periods=5).mean().iloc[-1], 0.005, 0.12))
         m5 = float(px / c.iloc[-6] - 1.0)
         m20 = float(px / c.iloc[-21] - 1.0)
         gt50 = px > s50
@@ -390,6 +392,11 @@ def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i:
         out[asset] = {
             "proxy": proxy, "live_sig": sig, "justification": just, "next_trigger": nxt,
             "metrics": f"Px ${px:.2f} · 5d {m5*100:+.2f}% · 20d {m20*100:+.2f}% · {'>' if gt50 else '<'}50d (${s50:.1f}) · {'>' if gt200 else '<'}200d (${s200:.1f})",
+            "px": px, "s50": s50, "s200": s200, "adr5_pct": adr5 * 100.0,
+            "dist50_pct": (px / s50 - 1.0) * 100.0, "dist200_pct": (px / s200 - 1.0) * 100.0,
+            "m5_pct": m5 * 100.0, "m20_pct": m20 * 100.0, "gt50": gt50, "gt200": gt200,
+            "vix": vix_val, "vix20": v20_val, "vix3m": vix3m_val, "vr": vr,
+            "tlt20_pct": tlt_20d * 100.0, "nsx20_pct": nsx20 * 100.0,
         }
     return out
 
@@ -493,6 +500,95 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
             f"<td>{just_esc}<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>{met_esc}</div></td>"
             f"<td class='muted'>{nxt_esc}</td></tr>"
         )
+
+    # --- MT5 Stats Tab (Indices vs 200d/50d SMA + Metals SMA + Macro Regime Gates) ---
+    def _sma_bar(dist_pct: float) -> str:
+        # Clean centered -15%..+15% visual gauge bar showing exact distance from 200d SMA
+        cap = max(-15.0, min(15.0, dist_pct))
+        w = abs(cap) / 15.0 * 50.0
+        col = "#008000" if dist_pct >= 0 else "#c00000"
+        left = 50.0 if dist_pct >= 0 else (50.0 - w)
+        return (
+            f"<div style='position:relative;width:110px;height:10px;background:#e5e5e5;border:1px solid #999;display:inline-block;vertical-align:middle;margin-right:6px'>"
+            f"<div style='position:absolute;left:50%;top:0;bottom:0;width:1px;background:#555'></div>"
+            f"<div style='position:absolute;left:{left:.1f}%;top:1px;bottom:1px;width:{max(w,1.5):.1f}%;background:{col}'></div>"
+            f"</div>"
+        )
+
+    stats_idx_rows = ""
+    stats_met_rows = ""
+    d_ref = live_diag.get("SPX", {})
+    vix_now = float(d_ref.get("vix", macro.get("vix", 0.0)))
+    vix20_now = float(d_ref.get("vix20", 0.0))
+    vix3m_now = float(d_ref.get("vix3m", macro.get("vix3m", 0.0)))
+    vr_now = float(d_ref.get("vr", macro.get("vix_ratio", 0.0)))
+    tlt20_now = float(d_ref.get("tlt20_pct", macro.get("tlt_20d", 0.0) * 100.0))
+    vix_rising = vix_now > vix20_now
+    tlt_shock = tlt20_now < -2.0
+
+    for a in ("SPX", "NSX"):
+        d = live_diag.get(a, {})
+        if "px" not in d:
+            continue
+        px_v, s200_v, s50_v = d["px"], d["s200"], d["s50"]
+        d200, d50 = d["dist200_pct"], d["dist50_pct"]
+        diff200 = px_v - s200_v
+        m5p, m20p, adrp = d["m5_pct"], d["m20_pct"], d["adr5_pct"]
+        c200 = "#008000" if d200 >= 0 else "#c00000"
+        c50 = "#008000" if d50 >= 0 else "#c00000"
+        cm5 = "#008000" if m5p >= 0 else "#c00000"
+        badge200 = "<span class='tag-buy'>ABOVE 200d</span>" if d200 >= 0 else "<span class='tag-sell'>BELOW 200d</span>"
+        bear_ok = (d200 < 0) and vix_rising and (a == "SPX" or tlt_shock)
+        flush_ok = (d200 >= 0) and (m5p < -2.0)
+        gate_txt = (
+            "<span class='tag-sell'>BEAR SHORT ARMED</span>" if bear_ok
+            else ("<span class='tag-buy'>FLUSH LONG ARMED</span>" if flush_ok
+                  else f"<span class='muted'>Short needs &lt;200d &amp; VIX&gt;20MA{'' if a=='SPX' else ' &amp; TLT&lt;-2%'}</span>")
+        )
+        stats_idx_rows += (
+            f"<tr><td><b>{a}</b> <span class='muted'>({DISPLAY_TICKER[a]})</span></td>"
+            f"<td class='num'><b>${px_v:,.2f}</b></td>"
+            f"<td class='num'>${s200_v:,.2f}</td>"
+            f"<td>{_sma_bar(d200)}<b style='color:{c200}'>{d200:+.2f}%</b> <span class='muted'>({diff200:+.2f})</span></td>"
+            f"<td>{badge200}</td>"
+            f"<td class='num'>${s50_v:,.2f} <span style='color:{c50}'>({d50:+.2f}%)</span></td>"
+            f"<td class='num' style='color:{cm5}'><b>{m5p:+.2f}%</b></td>"
+            f"<td class='num'>{adrp:.2f}% <span class='muted'>(3x={adrp*3:.1f}%)</span></td>"
+            f"<td>{gate_txt}</td></tr>"
+        )
+
+    for a in ("GOLD", "SILVER"):
+        d = live_diag.get(a, {})
+        if "px" not in d:
+            continue
+        px_v, s200_v, s50_v = d["px"], d["s200"], d["s50"]
+        d200, d50 = d["dist200_pct"], d["dist50_pct"]
+        m5p, m20p, adrp, nsx20p = d["m5_pct"], d["m20_pct"], d["adr5_pct"], d["nsx20_pct"]
+        c200 = "#008000" if d200 >= 0 else "#c00000"
+        c50 = "#008000" if d50 >= 0 else "#c00000"
+        rel_nsx = m20p - nsx20p
+        crel = "#008000" if rel_nsx >= 0 else "#c00000"
+        badge50 = "<span class='tag-buy'>ABOVE 50d</span>" if d50 >= 0 else "<span class='tag-sell'>BELOW 50d</span>"
+        stats_met_rows += (
+            f"<tr><td><b>{a}</b> <span class='muted'>({DISPLAY_TICKER[a]})</span></td>"
+            f"<td class='num'><b>${px_v:,.2f}</b></td>"
+            f"<td class='num'>${s50_v:,.2f} <span style='color:{c50}'>({d50:+.2f}%)</span></td>"
+            f"<td>{badge50}</td>"
+            f"<td class='num'>${s200_v:,.2f} <span style='color:{c200}'>({d200:+.2f}%)</span></td>"
+            f"<td class='num'>{m5p:+.2f}%</td>"
+            f"<td class='num'>{m20p:+.2f}% <span style='color:{crel}'>(vs NSX {rel_nsx:+.2f}%)</span></td>"
+            f"<td class='num'>{adrp:.2f}% <span class='muted'>(3x={adrp*3:.1f}%)</span></td></tr>"
+        )
+
+    stats_macro_strip = (
+        f"<div class='summary-bar' style='border-top:none;border-bottom:1px solid #999;background:#f3f1e6'>"
+        f"<span>VIX: <b>{vix_now:.2f}</b> vs 20d MA: <b>{vix20_now:.2f}</b> "
+        f"(<b style='color:{'#c00000' if vix_rising else '#008000'}'>{'RISING — Bear Short Gate OPEN' if vix_rising else 'COOLING — Bear Short Blocked'}</b>)</span>"
+        f"<span>VIX/VIX3M: <b>{vr_now:.4f}</b> (3M={vix3m_now:.2f})</span>"
+        f"<span>TLT 20d: <b style='color:{'#c00000' if tlt_shock else '#008000'}'>{tlt20_now:+.2f}%</b> "
+        f"({'RATE SHOCK (&lt;-2%)' if tlt_shock else 'OK (&gt;=-2%)'})</span>"
+        f"</div>"
+    )
 
     tr_rows = ""
     if len(tr_df) > 0:
@@ -726,6 +822,20 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
       </table>
     </div>
 
+    <div id="tStats" class="tb-pane">
+      {stats_macro_strip}
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">1. Equity Indices — Live Price vs 200d SMA &amp; 50d SMA (Structural Bear / Flush Gates)</div>
+      <table>
+        <thead><tr><th>Index</th><th class="num">Live Price</th><th class="num">200d SMA</th><th>Price vs 200d SMA</th><th>200d Trend</th><th class="num">50d SMA (%)</th><th class="num">5d Ret</th><th class="num">5d ADR (Stop)</th><th>Equity Gate Status</th></tr></thead>
+        <tbody>{stats_idx_rows}</tbody>
+      </table>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">2. Precious Metals (24/5 COMEX) — Price vs 50d / 200d SMA &amp; NSX Relative Strength</div>
+      <table>
+        <thead><tr><th>Metal</th><th class="num">Live 24/5 Price</th><th class="num">50d SMA (%)</th><th>50d Trend</th><th class="num">200d SMA (%)</th><th class="num">5d Ret</th><th class="num">20d Ret (vs NSX)</th><th class="num">5d ADR (Stop)</th></tr></thead>
+        <tbody>{stats_met_rows}</tbody>
+      </table>
+    </div>
+
     <div id="tHistory" class="tb-pane">
       <table>
         <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Open Date</th><th>Close Date</th><th class="num">Open Px</th><th class="num">Close Px</th><th class="num">Profit (ROI)</th><th>Comment</th></tr></thead>
@@ -743,6 +853,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     <div class="mt5-tabs">
       <button class="mt5-tab active" onclick="mtTab('tTrade',this)">Trade ({len(st['positions'])})</button>
       <button class="mt5-tab" onclick="mtTab('tSignals',this)">Signals, Justification &amp; TP/SL ($)</button>
+      <button class="mt5-tab" onclick="mtTab('tStats',this)">Stats (200d SMA)</button>
       <button class="mt5-tab" onclick="mtTab('tHistory',this)">History ({st['total_trades']})</button>
       <button class="mt5-tab" onclick="mtTab('tJournal',this)">Journal</button>
     </div>
