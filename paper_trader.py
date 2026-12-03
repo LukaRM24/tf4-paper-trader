@@ -389,6 +389,73 @@ def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i:
                     just = f"Panic Backwardation ({vr:.3f} >= 1.00): Safe-haven GOLD bid."
                     nxt = "Holds through Stress & Panic; takes profit when VIX/3M drops < 0.90."
 
+        # Build exact per-setup GO / NO condition checklists across all 3 regimes
+        in_contango = vr < 0.90
+        in_stress = (0.90 <= vr < 1.00)
+        in_panic = vr >= 1.00
+        vix_gt20 = vix_val > v20_val
+        tlt_shock = tlt_20d < -0.02
+        flush_5d = m5 < -0.02
+
+        if asset in ("SPX", "NSX"):
+            s_bear_checks = [
+                ("0.90<=VIX/3M<1.00", in_stress),
+                (f"Px<200d (${s200:.1f})", not gt200),
+                (f"VIX({vix_val:.1f})>20MA({v20_val:.1f})", vix_gt20),
+            ]
+            p_bear_checks = [
+                ("VIX/3M>=1.00", in_panic),
+                (f"5d({m5*100:+.1f}%)>=-2%", not flush_5d),
+                (f"Px<200d (${s200:.1f})", not gt200),
+            ]
+            if asset == "NSX":
+                s_bear_checks.append((f"TLT20d({tlt_20d*100:+.1f}%)<-2%", tlt_shock))
+                p_bear_checks.append((f"TLT20d({tlt_20d*100:+.1f}%)<-2%", tlt_shock))
+            setups = [
+                ("Contango", "LONG", "Equity Drift", [(f"VIX/3M({vr:.3f})<0.90", in_contango)]),
+                ("Stress", "SHORT", "Bear Short", s_bear_checks),
+                ("Stress", "LONG", "Bull Flush", [
+                    ("0.90<=VIX/3M<1.00", in_stress),
+                    (f"Px>200d (${s200:.1f})", gt200),
+                    (f"5d({m5*100:+.1f}%)<-2%", flush_5d),
+                ]),
+                ("Panic", "LONG", "Capitulation Spring", [
+                    ("VIX/3M>=1.00", in_panic),
+                    (f"5d({m5*100:+.1f}%)<-2%", flush_5d),
+                ]),
+                ("Panic", "SHORT", "Panic Bear Short", p_bear_checks),
+            ]
+        else:
+            setups = [
+                ("Contango", "LONG", "Secular Leader", [
+                    (f"VIX/3M({vr:.3f})<0.90", in_contango),
+                    (f"Px>50d (${s50:.1f})", gt50),
+                    (f"20d({m20*100:+.1f}%)>NSX({nsx20*100:+.1f}%)", m20 > nsx20),
+                    ("20d>+3.0%", m20 > 0.03),
+                ]),
+                ("Contango", "SHORT", "Lagging Metal", [
+                    (f"VIX/3M({vr:.3f})<0.90", in_contango),
+                    (f"Px<50d (${s50:.1f})", not gt50),
+                    (f"20d({m20*100:+.1f}%)<NSX({nsx20*100:+.1f}%)", m20 < nsx20),
+                ]),
+            ]
+            if asset == "GOLD":
+                setups.append(("Contango", "SHORT", "Blow-Off Short", [
+                    (f"VIX/3M({vr:.3f})<0.90", in_contango),
+                    (f"5d({m5*100:+.1f}%)>+2.5%", m5 > 0.025),
+                    (f"20d<NSX", m20 < nsx20),
+                ]))
+                setups.append(("Stress/Panic", "LONG", "Safe-Haven Bullion", [
+                    (f"VIX/3M({vr:.3f})>=0.90", vr >= 0.90),
+                ]))
+            else:
+                setups.append(("Stress", "LONG", "Hedge-Stress Surge", [
+                    ("0.90<=VIX/3M<1.00", in_stress),
+                ]))
+                setups.append(("Panic", "SHORT", "Dash-for-Cash Short", [
+                    (f"VIX/3M({vr:.3f})>=1.00", in_panic),
+                ]))
+
         out[asset] = {
             "proxy": proxy, "live_sig": sig, "justification": just, "next_trigger": nxt,
             "metrics": f"Px ${px:.2f} · 5d {m5*100:+.2f}% · 20d {m20*100:+.2f}% · {'>' if gt50 else '<'}50d (${s50:.1f}) · {'>' if gt200 else '<'}200d (${s200:.1f})",
@@ -397,6 +464,7 @@ def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i:
             "m5_pct": m5 * 100.0, "m20_pct": m20 * 100.0, "gt50": gt50, "gt200": gt200,
             "vix": vix_val, "vix20": v20_val, "vix3m": vix3m_val, "vr": vr,
             "tlt20_pct": tlt_20d * 100.0, "nsx20_pct": nsx20 * 100.0,
+            "setups": setups,
         }
     return out
 
@@ -499,6 +567,78 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
             f"<td><span class='{lv_cls}'>{lv_sig}</span></td>"
             f"<td>{just_esc}<div class='muted' style='font-size:10px;margin-top:2px;font-family:Consolas,monospace'>{met_esc}</div></td>"
             f"<td class='muted'>{nxt_esc}</td></tr>"
+        )
+
+    # --- Regime Conditions Banner + Per-Asset GO / NO Signal Scoreboard ---
+    vr_cur = float(macro.get("vix_ratio", 0.95))
+    reg_cards_data = [
+        (
+            "DEEP_CONTANGO", "Sunny Skies · DEEP CONTANGO (VIX/3M &lt; 0.90)", vr_cur < 0.90, "#008000", "#ecfdf5",
+            "SPX/NSX: LONG Equity Drift · GOLD/SILVER: LONG if &gt;50d &amp; 20d&gt;NSX &amp; &gt;+3%; SHORT if &lt;50d &amp; 20d&lt;NSX (GOLD also Shorts 5d&gt;+2.5% blow-off)."
+        ),
+        (
+            "HEDGE_STRESS", "Storm · HEDGE STRESS (0.90 &lt;= VIX/3M &lt; 1.00)", 0.90 <= vr_cur < 1.00, "#b45309", "#fffbeb",
+            "GOLD/SILVER: LONG Surge (6.5% risk) · SPX/NSX: FLAT unless Bear Short (&lt;200d &amp; VIX&gt;20MA [+TLT&lt;-2% NSX]) or Bull Flush Long (&gt;200d &amp; 5d&lt;-2%)."
+        ),
+        (
+            "PANIC_BACKWARDATION", "Hurricane · PANIC BACKWARDATION (VIX/3M &gt;= 1.00)", vr_cur >= 1.00, "#c00000", "#fef2f2",
+            "GOLD: LONG Safe-Haven · SILVER: SHORT Dash-for-Cash · SPX/NSX: LONG Spring if 5d&lt;-2%, else SHORT Bear if &lt;200d (+TLT&lt;-2% NSX)."
+        ),
+    ]
+    regime_cards_html = "<div style='display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:6px 8px;background:#eceae0;border-bottom:1px solid #999'>"
+    for _, title, is_act, col, bg, desc in reg_cards_data:
+        bdr = f"2px solid {col}" if is_act else "1px solid #bbb"
+        card_bg = bg if is_act else "#f8f8f5"
+        badge = f"<span style='background:{col};color:#fff;padding:1px 5px;font-size:9px;font-weight:700;margin-left:6px'>ACTIVE LIVE</span>" if is_act else "<span style='background:#ccc;color:#444;padding:1px 5px;font-size:9px;font-weight:700;margin-left:6px'>STANDBY</span>"
+        regime_cards_html += (
+            f"<div style='border:{bdr};background:{card_bg};padding:5px 7px;font-size:10px;line-height:1.35'>"
+            f"<div style='font-weight:700;color:{col if is_act else '#444'};margin-bottom:2px'>{title}{badge}</div>"
+            f"<div style='color:#222'>{desc}</div></div>"
+        )
+    regime_cards_html += "</div>"
+
+    sig_matrix_rows = ""
+    for a in ("SPX", "NSX", "GOLD", "SILVER"):
+        d = live_diag.get(a, {})
+        setups = d.get("setups", [])
+        n_go_setups = sum(1 for _, _, _, chks in setups if all(ok for _, ok in chks))
+        n_no_setups = len(setups) - n_go_setups
+        total_conds = sum(len(chks) for _, _, _, chks in setups)
+        go_conds = sum(sum(1 for _, ok in chks if ok) for _, _, _, chks in setups)
+        no_conds = total_conds - go_conds
+        summary_badge = (
+            f"<span class='tag-buy'>{n_go_setups} GO</span> / <span class='tag-flat'>{n_no_setups} NO</span>"
+            f"<div class='muted' style='font-size:10px;margin-top:2px'>Checks: <b style='color:#008000'>{go_conds} GO</b> · <b style='color:#c00000'>{no_conds} NO</b></div>"
+        )
+        setup_lines = []
+        for reg_lbl, dir_lbl, name_lbl, chks in setups:
+            c_go = sum(1 for _, ok in chks if ok)
+            c_tot = len(chks)
+            all_ok = (c_go == c_tot)
+            dir_cls = "tag-buy" if dir_lbl == "LONG" else "tag-sell"
+            tally_col = "#008000" if all_ok else ("#b45309" if c_go > 0 else "#888")
+            status_pill = (
+                f"<span style='background:#008000;color:#fff;padding:0 4px;font-weight:700;font-size:9px'>GO ({c_go}/{c_tot})</span>"
+                if all_ok else
+                f"<span style='background:#e5e5e5;color:{tally_col};border:1px solid #bbb;padding:0 4px;font-weight:700;font-size:9px'>NO ({c_go}/{c_tot})</span>"
+            )
+            pills = " ".join(
+                f"<span style='display:inline-block;padding:0 4px;margin:1px 2px 1px 0;font-size:9.5px;font-family:Consolas,monospace;"
+                f"border:1px solid {'#16a34a' if ok else '#dc2626'};background:{'#dcfce7' if ok else '#fee2e2'};color:{'#166534' if ok else '#991b1b'}'>"
+                f"{'GO' if ok else 'NO'}: {html_lib.escape(lbl)}</span>"
+                for lbl, ok in chks
+            )
+            row_bg = "background:#f0fdf4;border-left:3px solid #16a34a;padding:2px 4px;margin-bottom:3px" if all_ok else "padding:1px 4px;margin-bottom:2px"
+            setup_lines.append(
+                f"<div style='{row_bg}'>{status_pill} <b>[{reg_lbl}]</b> <span class='{dir_cls}'>{dir_lbl}</span> <b>{html_lib.escape(name_lbl)}</b>: {pills}</div>"
+            )
+        lv_sig = d.get("live_sig", "FLAT")
+        lv_cls = "tag-buy" if lv_sig == "LONG" else ("tag-sell" if lv_sig == "SHORT" else "tag-flat")
+        sig_matrix_rows += (
+            f"<tr><td style='vertical-align:top'><b>{a}</b><div class='muted' style='font-size:10px'>{DISPLAY_TICKER[a]}</div>"
+            f"<div style='margin-top:3px'><span class='{lv_cls}'>{lv_sig}</span></div></td>"
+            f"<td style='vertical-align:top;white-space:nowrap'>{summary_badge}</td>"
+            f"<td style='vertical-align:top'>{''.join(setup_lines)}</td></tr>"
         )
 
     # --- MT5 Stats Tab (Indices vs 200d/50d SMA + Metals SMA + Macro Regime Gates) ---
@@ -810,12 +950,19 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     </div>
 
     <div id="tSignals" class="tb-pane">
-      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">1. Last Signal &amp; Live Justification (Why Each Asset Is Buy / Sell / Flat)</div>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">1. Regime Conditions Map (VIX/VIX3M Live = {macro['vix_ratio']:.4f} · {macro['regime']})</div>
+      {regime_cards_html}
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-bottom:1px solid #bbb">2. Signal GO / NO-GO Checklist Per Asset (Exact Conditions Across Every Regime)</div>
+      <table>
+        <thead><tr><th>Asset</th><th>GO / NO Count</th><th>All Regime Setups &amp; Live Condition Checks</th></tr></thead>
+        <tbody>{sig_matrix_rows}</tbody>
+      </table>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">3. Last Signal &amp; Live Justification (Why Each Asset Is Buy / Sell / Flat)</div>
       <table>
         <thead><tr><th>Symbol</th><th>Active Pos</th><th>Live Signal</th><th>Exact Justification &amp; Indicators</th><th>Next Flip / Exit Trigger</th></tr></thead>
         <tbody>{sig_rows}</tbody>
       </table>
-      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">2. Current Positions — Exact Stop-Loss ($) &amp; Take-Profit ($)</div>
+      <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">4. Current Positions — Exact Stop-Loss ($) &amp; Take-Profit ($)</div>
       <table>
         <thead><tr><th>Symbol</th><th>Type</th><th class="num">Entry → Live</th><th class="num">Stop-Loss ($ Risk)</th><th class="num">Take-Profit ($ Value / Rule)</th><th>Auto-Exit Rule</th></tr></thead>
         <tbody>{risk_rows}</tbody>
