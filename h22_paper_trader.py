@@ -506,10 +506,210 @@ class BinanceTestnetBroker:
         if isinstance(acct2, dict) and "totalMarginBalance" in acct2:
             acct = acct2
         summary = {
+            "broker_name": "Binance Futures Testnet",
             "equity": float(acct.get("totalMarginBalance", total_wallet)),
             "wallet": float(acct.get("totalWalletBalance", total_wallet)),
             "available": float(acct.get("availableBalance", avail_bal)),
             "upnl": float(acct.get("totalUnrealizedProfit", upnl_total)),
+            "trade_eq_cap": trade_eq,
+            "base_url": self.base_url,
+            "logs": logs,
+        }
+        return summary, logs
+
+
+# ---------------------------------------------------------------------------
+# BYBIT DEMO TRADING ($10,000 BASE = 10x LEDGER) REAL BROKER MIRROR (V5 API)
+# ---------------------------------------------------------------------------
+class BybitDemoBroker:
+    """Executes live paper USDT linear perpetual orders + server-side Mark-Price stops on Bybit Demo."""
+
+    def __init__(self, api_key: str, api_secret: str, base_url: Optional[str] = None):
+        self.api_key = api_key.strip()
+        self.api_secret = api_secret.strip().encode("utf-8")
+        self.base_url = (base_url or os.environ.get("BYBIT_DEMO_BASE_URL", "")).strip() or "https://api-demo.bybit.com"
+        self.prec_cache: Dict[str, Tuple[float, float, float]] = {}  # (qty_step, min_qty, tick_size)
+
+    def _req(self, method: str, path: str, params: Optional[Dict] = None) -> Tuple[int, object]:
+        ts = str(int(time.time() * 1000))
+        recv = "10000"
+        if method == "GET":
+            qs = urllib.parse.urlencode(params or {})
+            payload = ts + self.api_key + recv + qs
+            body_bytes = None
+            url = f"{self.base_url}{path}" + (f"?{qs}" if qs else "")
+        else:
+            body_str = json.dumps(params or {}, separators=(",", ":"))
+            payload = ts + self.api_key + recv + body_str
+            body_bytes = body_str.encode("utf-8")
+            url = f"{self.base_url}{path}"
+        sig = hmac.new(self.api_secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        headers = {
+            "X-BAPI-API-KEY": self.api_key,
+            "X-BAPI-TIMESTAMP": ts,
+            "X-BAPI-RECV-WINDOW": recv,
+            "X-BAPI-SIGN": sig,
+            "User-Agent": UA,
+        }
+        if body_bytes is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=body_bytes, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                txt = resp.read().decode("utf-8")
+                return resp.status, (json.loads(txt) if txt else {})
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", errors="ignore")
+        except Exception as e:
+            return 0, str(e)
+
+    def _load_precision(self):
+        for sym in PERP_6:
+            try:
+                code, res = self._req("GET", "/v5/market/instruments-info", {"category": "linear", "symbol": sym})
+                if code == 200 and isinstance(res, dict) and res.get("retCode") == 0:
+                    lst = res.get("result", {}).get("list", [])
+                    if lst:
+                        it = lst[0]
+                        lot = it.get("lotSizeFilter", {})
+                        pf = it.get("priceFilter", {})
+                        self.prec_cache[sym] = (
+                            float(lot.get("qtyStep", 0.1)),
+                            float(lot.get("minOrderQty", 0.1)),
+                            float(pf.get("tickSize", 0.0001)),
+                        )
+            except Exception:
+                pass
+
+    @staticmethod
+    def _fmt_step(val: float, step: float) -> str:
+        if step <= 0:
+            return f"{val:.4f}"
+        dec = max(0, int(round(-math.log10(step))))
+        q = math.floor(val / step + 1e-12) * step
+        return f"{q:.{dec}f}"
+
+    def reconcile(self, st: dict, live_px: Dict[str, float]) -> Tuple[Optional[Dict], List[str]]:
+        code, wres = self._req("GET", "/v5/account/wallet-balance", {"accountType": "UNIFIED"})
+        if code != 200 or not isinstance(wres, dict) or wres.get("retCode") != 0:
+            return None, [f"Bybit Demo auth/wallet error: HTTP {code} {str(wres)[:140]}"]
+
+        self._load_precision()
+        wlist = wres.get("result", {}).get("list", [])
+        acct = wlist[0] if wlist else {}
+        total_eq = float(acct.get("totalEquity") or 0.0)
+        avail_bal = float(acct.get("totalAvailableBalance") or 0.0)
+        upnl_tot = float(acct.get("totalPerpUPL") or 0.0)
+        # Strict $10,000 base allocation (exact 10x $1k ledger, capped at actual Bybit Demo equity)
+        trade_eq = min(total_eq, max(2500.0, st["equity"] * 10.0))
+        logs = [f"Connected Bybit Demo ({self.base_url}) | Eq=${total_eq:,.2f} | Cap=${trade_eq:,.0f}"]
+
+        # Fetch open USDT linear positions
+        pc, pres = self._req("GET", "/v5/position/list", {"category": "linear", "settleCoin": "USDT"})
+        pos_map: Dict[str, Tuple[float, float]] = {}  # sym -> (signed_qty, current_sl)
+        if pc == 200 and isinstance(pres, dict) and pres.get("retCode") == 0:
+            for p in pres.get("result", {}).get("list", []):
+                sym = p.get("symbol")
+                if sym in PERP_6:
+                    sz = float(p.get("size") or 0.0)
+                    sd = p.get("side", "")
+                    signed = sz if sd == "Buy" else (-sz if sd == "Sell" else 0.0)
+                    sl_v = float(p.get("stopLoss") or 0.0)
+                    pos_map[sym] = (signed, sl_v)
+
+        for sym in PERP_6:
+            q_step, min_q, tick = self.prec_cache.get(sym, (0.001, 0.001, 0.01))
+            px = live_px[sym]
+            cur_amt, cur_sl = pos_map.get(sym, (0.0, 0.0))
+            target_p = st["positions"].get(sym)
+
+            if not target_p:
+                if abs(cur_amt) >= min_q:
+                    close_side = "Sell" if cur_amt > 0 else "Buy"
+                    qty_s = self._fmt_step(abs(cur_amt), q_step)
+                    cc, cr = self._req("POST", "/v5/order/create", {
+                        "category": "linear", "symbol": sym, "side": close_side,
+                        "orderType": "Market", "qty": qty_s, "reduceOnly": True, "positionIdx": 0,
+                    })
+                    rc = cr.get("retCode") if isinstance(cr, dict) else cc
+                    logs.append(f"Bybit {sym}: CLOSED {cur_amt} -> FLAT (rc={rc})")
+                continue
+
+            # Target notional at $10k scale (10x ledger)
+            target_notl = trade_eq * float(target_p["lev"])
+            target_abs = float(self._fmt_step(target_notl / max(px, 1e-9), q_step))
+            if target_abs < min_q:
+                logs.append(f"Bybit {sym}: target qty {target_abs} < min {min_q}, skipped")
+                continue
+            target_amt = target_abs * int(target_p["side"])
+            sp_s = self._fmt_step(float(target_p["stop_px"]), tick)
+            desired_sp = float(sp_s)
+
+            # Ensure 5x leverage headroom (ignore retCode 110043 = already set)
+            self._req("POST", "/v5/position/set-leverage", {
+                "category": "linear", "symbol": sym, "buyLeverage": "5", "sellLeverage": "5",
+            })
+
+            # Opposite side -> close first
+            if cur_amt != 0.0 and (cur_amt * target_amt < 0):
+                close_side = "Sell" if cur_amt > 0 else "Buy"
+                self._req("POST", "/v5/order/create", {
+                    "category": "linear", "symbol": sym, "side": close_side,
+                    "orderType": "Market", "qty": self._fmt_step(abs(cur_amt), q_step),
+                    "reduceOnly": True, "positionIdx": 0,
+                })
+                cur_amt, cur_sl = 0.0, 0.0
+
+            # Open / adjust if delta > 10%
+            if abs(cur_amt) < min_q or abs(cur_amt - target_amt) > max(q_step, abs(target_amt) * 0.10):
+                delta = target_amt - cur_amt
+                abs_d = float(self._fmt_step(abs(delta), q_step))
+                if abs_d >= min_q:
+                    side_s = "Buy" if delta > 0 else "Sell"
+                    ord_body = {
+                        "category": "linear", "symbol": sym, "side": side_s,
+                        "orderType": "Market", "qty": self._fmt_step(abs_d, q_step),
+                        "positionIdx": 0,
+                    }
+                    # Attach server-side stop-loss atomically on fresh opening entries
+                    if cur_amt == 0.0 and desired_sp > 0:
+                        ord_body["stopLoss"] = sp_s
+                        ord_body["slTriggerBy"] = "MarkPrice"
+                    ec, er = self._req("POST", "/v5/order/create", ord_body)
+                    rc = er.get("retCode") if isinstance(er, dict) else ec
+                    rmsg = er.get("retMsg", "") if isinstance(er, dict) else str(er)[:80]
+                    logs.append(f"Bybit {sym}: {side_s} {self._fmt_step(abs_d, q_step)} -> {target_amt} @ {target_p['lev']:.2f}x SL=${sp_s} (rc={rc} {rmsg})")
+                    if rc == 0:
+                        cur_amt = target_amt
+                        if cur_amt != 0.0 and desired_sp > 0:
+                            cur_sl = desired_sp
+
+            # Verify / ratchet server-side Mark-Price stop-loss
+            if abs(cur_amt) >= min_q and desired_sp > 0:
+                if cur_sl <= 0 or abs(cur_sl - desired_sp) / max(desired_sp, 1e-9) >= 0.006:
+                    sc, sr = self._req("POST", "/v5/position/trading-stop", {
+                        "category": "linear", "symbol": sym, "stopLoss": sp_s,
+                        "slTriggerBy": "MarkPrice", "tpslMode": "Full", "positionIdx": 0,
+                    })
+                    rc = sr.get("retCode") if isinstance(sr, dict) else sc
+                    logs.append(f"Bybit {sym}: Armed server-side SL @ ${sp_s} (rc={rc})")
+                else:
+                    logs.append(f"Bybit {sym}: Holding {cur_amt} · Server-Side SL LIVE @ ${sp_s}")
+
+        # Refresh wallet summary after reconciliation
+        c2, w2 = self._req("GET", "/v5/account/wallet-balance", {"accountType": "UNIFIED"})
+        if c2 == 200 and isinstance(w2, dict) and w2.get("retCode") == 0 and w2.get("result", {}).get("list"):
+            acct = w2["result"]["list"][0]
+            total_eq = float(acct.get("totalEquity") or total_eq)
+            avail_bal = float(acct.get("totalAvailableBalance") or avail_bal)
+            upnl_tot = float(acct.get("totalPerpUPL") or upnl_tot)
+
+        summary = {
+            "broker_name": "Bybit Demo Perps",
+            "equity": total_eq,
+            "wallet": total_eq - upnl_tot,
+            "available": avail_bal,
+            "upnl": upnl_tot,
             "trade_eq_cap": trade_eq,
             "base_url": self.base_url,
             "logs": logs,
@@ -805,27 +1005,28 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
             f"</svg>"
         )
 
-    # Binance Testnet Sidebar Box
+    # Broker Mirror Sidebar Box (Bybit Demo or Binance Testnet)
     bin_bar_txt = ""
+    b_label = binance_summary.get("broker_name", "Bybit Demo Perps") if binance_summary else "Bybit Demo Perps"
     if binance_summary:
         bu = binance_summary["upnl"]
         bu_col = "#008000" if bu >= 0 else "#c00000"
         bin_box = (
             f"<div class='pane' style='margin-top:6px'>"
-            f"<div class='pane-hdr'><span>Broker Mirror: Binance Futures Testnet</span><span style='color:#008000'>● LIVE</span></div>"
+            f"<div class='pane-hdr'><span>Broker Mirror: {b_label}</span><span style='color:#008000'>● LIVE</span></div>"
             f"<div class='nav-body'>"
-            f"<div class='kv'><span>Margin Equity</span><b>${binance_summary['equity']:,.2f}</b></div>"
+            f"<div class='kv'><span>Account Equity</span><b>${binance_summary['equity']:,.2f}</b></div>"
             f"<div class='kv'><span>Unrealized P&amp;L</span><b style='color:{bu_col}'>${bu:+,.2f}</b></div>"
             f"<div class='kv'><span>Available USDT</span><b>${binance_summary['available']:,.2f}</b></div>"
-            f"<div class='kv'><span>Sizing Cap</span><b>$10,000 Base (STOP_MARKET ON)</b></div>"
+            f"<div class='kv'><span>Sizing Cap</span><b>$10,000 Base (Server SL ON)</b></div>"
             f"</div></div>"
         )
-        bin_bar_txt = f"<span><b>Binance Testnet:</b> <b style='color:#000080'>${binance_summary['equity']:,.2f}</b> (<b style='color:{bu_col}'>{bu:+,.2f}</b>)</span>"
+        bin_bar_txt = f"<span><b>{b_label}:</b> <b style='color:#000080'>${binance_summary['equity']:,.2f}</b> (<b style='color:{bu_col}'>{bu:+,.2f}</b>)</span>"
     else:
         bin_box = (
             "<div class='pane' style='margin-top:6px'>"
-            "<div class='pane-hdr'><span>Broker Mirror: Binance Futures Testnet</span><span style='color:#b45309'>STANDBY</span></div>"
-            "<div class='nav-body muted' style='font-size:10px'>Add <b>BINANCE_TESTNET_API_KEY</b> &amp; <b>BINANCE_TESTNET_API_SECRET</b> in GitHub Secrets to mirror $10,000 paper perps + server-side stops live.</div></div>"
+            "<div class='pane-hdr'><span>Broker Mirror: Bybit Demo Perps</span><span style='color:#b45309'>STANDBY</span></div>"
+            "<div class='nav-body muted' style='font-size:10px'>Add <b>BYBIT_DEMO_API_KEY</b> &amp; <b>BYBIT_DEMO_API_SECRET</b> in GitHub Secrets to mirror $10,000 paper perps + server-side stops live.</div></div>"
         )
 
     now_utc = datetime.now(timezone.utc)
@@ -880,7 +1081,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
   <div class="win-switcher">
     <span style="font-weight:700;color:#94a3b8;margin-right:4px">TERMINAL WINDOWS:</span>
     <a class="win-btn" href="index.html">Window 1: TF4-VTR-CHAMP · TradFi (Alpaca $10k)</a>
-    <a class="win-btn active" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Binance Testnet $10k)</a>
+    <a class="win-btn active" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Bybit Demo $10k)</a>
   </div>
   <div class="titlebar">
     <span>MetaTrader 5 — L8-H22_ZERO_RUIN · PERP_6 1H (VWAP + Real OFI + Funding)</span>
@@ -993,10 +1194,10 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
     </div>
   </div>
 
-  <div class="statusbar">
+    <div class="statusbar">
     <span class="sb-cell">● Connected (Cloud Autopilot · 24/7 Crypto Perps 1H)</span>
-    <span class="sb-cell">Strategy: L8-H22_ZERO_RUIN ($1,000 Ledger · $10,000 Binance Futures Testnet Mirror)</span>
-    <span class="sb-cell">Server-Side STOP_MARKET: {'ARMED' if binance_summary else 'STANDBY'}</span>
+    <span class="sb-cell">Strategy: L8-H22_ZERO_RUIN ($1,000 Ledger · $10,000 {b_label} Mirror)</span>
+    <span class="sb-cell">Server-Side Mark-Price Stops: {'ARMED' if binance_summary else 'STANDBY'}</span>
   </div>
 </div>
 <script>
@@ -1022,7 +1223,7 @@ function mtTab(id, btn){{
 # ---------------------------------------------------------------------------
 # MAIN 1H CLOSED-BAR + LIVE STEP ENGINE
 # ---------------------------------------------------------------------------
-def run_h22_step(use_binance: bool = False):
+def run_h22_step(use_binance: bool = False, use_bybit: bool = False):
     print("Fetching live PERP_6 1H klines (real OFI) & 8h funding...")
     aligned, fund_map, live_px, src_lbl = fetch_all_perp_data()
     ctx = compute_h22_context(aligned, fund_map)
@@ -1200,30 +1401,42 @@ def run_h22_step(use_binance: bool = False):
         "open_pos": len(st["positions"]), "mean_z_ofi": round(mean_z_ofi, 4),
     })
 
-    # 4. Reconcile real Binance Futures Testnet ($10,000 scale = 10x $1k ledger)
-    binance_summary = None
-    if use_binance:
+    # 4. Reconcile real Crypto Perps Paper Broker ($10,000 scale = 10x $1k ledger)
+    broker_summary = None
+    if use_bybit:
+        y_key = os.environ.get("BYBIT_DEMO_API_KEY", "").strip()
+        y_sec = os.environ.get("BYBIT_DEMO_API_SECRET", "").strip()
+        if y_key and y_sec:
+            print("Reconciling live perpetual positions & server-side stops with Bybit Demo V5 API...")
+            broker = BybitDemoBroker(y_key, y_sec)
+            broker_summary, b_logs = broker.reconcile(st, live_px)
+            for l in b_logs:
+                print(f"  {l}")
+            if b_logs:
+                all_events.extend([f"[BYBIT] {x}" for x in b_logs if any(k in x for k in ("Buy", "Sell", "CLOSED", "Armed", "error"))])
+    elif use_binance:
         b_key = os.environ.get("BINANCE_TESTNET_API_KEY", "").strip()
         b_sec = os.environ.get("BINANCE_TESTNET_API_SECRET", "").strip()
         if b_key and b_sec:
             print("Reconciling live perpetual positions & server-side STOP_MARKET with Binance Futures Testnet...")
             broker = BinanceTestnetBroker(b_key, b_sec)
-            binance_summary, b_logs = broker.reconcile(st, live_px)
+            broker_summary, b_logs = broker.reconcile(st, live_px)
             for l in b_logs:
                 print(f"  {l}")
             if b_logs:
-                all_events.extend([f"[BINANCE] {x}" for x in b_logs if "OPEN" in x or "CLOSED" in x or "BUY" in x or "SELL" in x or "Armed" in x])
+                all_events.extend([f"[BINANCE] {x}" for x in b_logs if any(k in x for k in ("OPEN", "CLOSED", "BUY", "SELL", "Armed"))])
 
     if all_events:
         st["history_events"] = (st.get("history_events", []) + all_events)[-100:]
     save_state(st)
     append_intraday_csv(datetime.now(timezone.utc).astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT"), st["equity"], mean_z_ofi)
-    build_h22_dashboard(st, diag, mean_z_ofi, src_lbl, binance_summary=binance_summary)
+    build_h22_dashboard(st, diag, mean_z_ofi, src_lbl, binance_summary=broker_summary)
     print(f"[H22 1H LIVE] Bar={st.get('last_bar_utc')} | Feed={src_lbl} | Open={len(st['positions'])} | Eq=${st['equity']:,.2f} | Mean zOFI={mean_z_ofi:+.3f}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
+    ap.add_argument("--bybit", action="store_true", help="Mirror orders & server-side stops to Bybit Demo V5 API ($10k base)")
     ap.add_argument("--binance", action="store_true", help="Mirror orders & server-side stops to Binance Futures Testnet ($10k base)")
     args = ap.parse_args()
-    run_h22_step(use_binance=args.binance)
+    run_h22_step(use_binance=args.binance, use_bybit=args.bybit)

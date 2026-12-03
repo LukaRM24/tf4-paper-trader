@@ -2,18 +2,18 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 999.6221243844697,
-  "equity": 999.6284897526742,
-  "peak_equity": 1000.0,
-  "last_bucket": 498978,
-  "last_bar_utc": "2026-12-03 18:59 UTC",
+  "equity": 1002.8116447076544,
+  "peak_equity": 1003.5671844134476,
+  "last_bucket": 498979,
+  "last_bar_utc": "2026-12-03 19:59 UTC",
   "positions": {
     "BTCUSDT": {
       "side": -1,
       "entry_utc": "2026-12-03 18:59 UTC",
       "entry_px": 51834.8,
-      "last_px": 51609.8,
-      "peak_px": 51834.8,
-      "last_upnl": 1.2063602161269733,
+      "last_px": 51437.0,
+      "peak_px": 51184.6,
+      "last_upnl": 2.1328448621125045,
       "stop_px": 57057.12075940484,
       "trail_act_px": 48701.4075443571,
       "stop_dist": 0.10074931820716657,
@@ -25,15 +25,15 @@
       "lev": 0.27791751347065974,
       "entry_fee": 0.1250628810617969,
       "funding_accrued": 0.0,
-      "hours_held": 0
+      "hours_held": 1
     },
     "ETHUSDT": {
       "side": -1,
       "entry_utc": "2026-12-03 18:59 UTC",
       "entry_px": 1577.91,
-      "last_px": 1575.77,
-      "peak_px": 1577.91,
-      "last_upnl": 0.3326798499433348,
+      "last_px": 1571.31,
+      "peak_px": 1563.26,
+      "last_upnl": 1.026021967114931,
       "stop_px": 1758.0231027629384,
       "trail_act_px": 1469.842138342237,
       "stop_dist": 0.11414662608319766,
@@ -45,15 +45,15 @@
       "lev": 0.24529853365610418,
       "entry_fee": 0.11038434014524688,
       "funding_accrued": 0.0,
-      "hours_held": 0
+      "hours_held": 1
     },
     "XRPUSDT": {
       "side": -1,
       "entry_utc": "2026-12-03 18:59 UTC",
       "entry_px": 0.8448,
-      "last_px": 0.8498,
-      "peak_px": 0.8448,
-      "last_upnl": -1.5326746978657697,
+      "last_px": 0.8447,
+      "peak_px": 0.8354,
+      "last_upnl": 0.03065349395731199,
       "stop_px": 0.9361435839940129,
       "trail_act_px": 0.7899938496035923,
       "stop_dist": 0.10812450756867047,
@@ -65,7 +65,7 @@
       "lev": 0.2589607169514002,
       "entry_fee": 0.14242839432327015,
       "funding_accrued": 0.0,
-      "hours_held": 0
+      "hours_held": 1
     }
   },
   "total_trades": 0,
@@ -76,6 +76,10 @@
   "history_events": [
     "[2026-12-03 18:59 UTC] OPEN SHORT BTCUSDT @ $5.183e+04 | $278 (0.28x) | Stop $5.706e+04 | zOFI=-1.43 Rk=#6",
     "[2026-12-03 18:59 UTC] OPEN SHORT ETHUSDT @ $1578 | $245 (0.25x) | Stop $1758 | zOFI=-0.84 Rk=#3",
-    "[2026-12-03 18:59 UTC] OPEN SHORT XRPUSDT @ $0.8448 | $259 (0.26x) | Stop $0.9361 | zOFI=-2.41 Rk=#5"
+    "[2026-12-03 18:59 UTC] OPEN SHORT XRPUSDT @ $0.8448 | $259 (0.26x) | Stop $0.9361 | zOFI=-2.41 Rk=#5",
+    "[BYBIT] Bybit BTCUSDT: Sell 0.054 -> -0.054 @ 0.28x SL=$57057.1 (rc=0 OK)",
+    "[BYBIT] Bybit ETHUSDT: Sell 1.56 -> -1.56 @ 0.25x SL=$1758.02 (rc=0 OK)",
+    "[BYBIT] Bybit XRPUSDT: Sell 3074.525 -> -3074.525 @ 0.26x SL=$0.93 (rc=10001 Qty invalid)",
+    "[BYBIT] Bybit XRPUSDT: Sell 3074.3 -> -3074.3 @ 0.26x SL=$0.9361 (rc=0 OK)"
   ]
 }
