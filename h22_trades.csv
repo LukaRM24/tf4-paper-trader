@@ -1,0 +1,2 @@
+trade_id,asset,side,entry_utc,exit_utc,entry_px,exit_px,qty,notional,gross_pnl,fees,funding,net_pnl,roi_pct,exit_reason
+1,BNBUSDT,SHORT,2026-12-03 20:59 UTC,2026-12-04 23:59 UTC,514.83,416.612324,0.620849,319.63,60.98,0.43,0.1,60.65,18.97,TRAIL_STOP
