@@ -50,7 +50,7 @@
   <div class="titlebar">
     <div>▣ TF4-VTR-CHAMP — MetaTrader 5 Cloud Paper Terminal (Trial N=11)</div>
     <div style="font-family:Consolas,monospace;font-weight:400;font-size:11px">
-      Türkiye: <b>2026-12-06 07:35 TRT</b> <span id="ageBadge" style="color:#a7f3d0;font-weight:700"></span> · (23:35 NY)
+      Türkiye: <b>2026-12-06 08:05 TRT</b> <span id="ageBadge" style="color:#a7f3d0;font-weight:700"></span> · (00:05 NY)
     </div>
   </div>
   <div class="menubar">
@@ -68,7 +68,7 @@
     <!-- LEFT SIDEBAR: MT5 Market Watch + Navigator / Account -->
     <div style="display:flex;flex-direction:column;gap:4px">
       <div class="pane">
-        <div class="pane-hdr"><span>Market Watch: 07:35 TRT</span><span>4 Symbols</span></div>
+        <div class="pane-hdr"><span>Market Watch: 08:05 TRT</span><span>4 Symbols</span></div>
         <div class="pane-body">
           <table><thead><tr><th>Symbol</th><th class="num">Price</th><th class="num">5d %</th><th>Pos</th></tr></thead>
           <tbody><tr><td><b>GOLD</b> <span class='muted'>(GC=F·24/5)</span></td><td class='num'><b>3783.30</b></td><td class='num' style='color:#008000'>+3.95%</td><td><span class='tag-buy'>BUY</span></td></tr><tr><td><b>SILVER</b> <span class='muted'>(SI=F·24/5)</span></td><td class='num'><b>46.12</b></td><td class='num' style='color:#008000'>+6.85%</td><td><span class='tag-buy'>BUY</span></td></tr><tr><td><b>SPX</b> <span class='muted'>(SPY·US)</span></td><td class='num'><b>$728.08</b></td><td class='num' style='color:#c00000'>-0.03%</td><td><span class='tag-flat'>FLAT</span></td></tr><tr><td><b>NSX</b> <span class='muted'>(QQQ·US)</span></td><td class='num'><b>$654.41</b></td><td class='num' style='color:#008000'>+0.53%</td><td><span class='tag-flat'>FLAT</span></td></tr></tbody></table>
@@ -148,7 +148,7 @@
       <div style="background:#f3f1e6;padding:4px 8px;font-weight:700;border-top:1px solid #999;border-bottom:1px solid #bbb;margin-top:4px">2. Precious Metals (24/5 COMEX) — Price vs 50d / 200d SMA &amp; NSX Relative Strength</div>
       <table>
         <thead><tr><th>Metal</th><th class="num">Live 24/5 Price</th><th class="num">50d SMA (%)</th><th>50d Trend</th><th class="num">200d SMA (%)</th><th class="num">5d Ret</th><th class="num">20d Ret (vs NSX)</th><th class="num">5d ADR (Stop)</th></tr></thead>
-        <tbody><tr><td><b>GOLD</b> <span class='muted'>(GC=F·24/5)</span></td><td class='num'><b>$3,783.30</b></td><td class='num'>$3,983.71 <span style='color:#c00000'>(-5.03%)</span></td><td><span class='tag-sell'>BELOW 50d</span></td><td class='num'>$4,383.78 <span style='color:#c00000'>(-13.70%)</span></td><td class='num'>+3.95%</td><td class='num'>-8.03% <span style='color:#c00000'>(vs NSX -9.16%)</span></td><td class='num'>3.27% <span class='muted'>(3x=9.8%)</span></td></tr><tr><td><b>SILVER</b> <span class='muted'>(SI=F·24/5)</span></td><td class='num'><b>$46.12</b></td><td class='num'>$52.50 <span style='color:#c00000'>(-12.15%)</span></td><td><span class='tag-sell'>BELOW 50d</span></td><td class='num'>$65.93 <span style='color:#c00000'>(-30.04%)</span></td><td class='num'>+6.85%</td><td class='num'>-11.70% <span style='color:#c00000'>(vs NSX -12.84%)</span></td><td class='num'>5.02% <span class='muted'>(3x=15.1%)</span></td></tr></tbody>
+        <tbody><tr><td><b>GOLD</b> <span class='muted'>(GC=F·24/5)</span></td><td class='num'><b>$3,783.30</b></td><td class='num'>$3,983.71 <span style='color:#c00000'>(-5.03%)</span></td><td><span class='tag-sell'>BELOW 50d</span></td><td class='num'>$4,383.78 <span style='color:#c00000'>(-13.70%)</span></td><td class='num'>+3.95%</td><td class='num'>-8.03% <span style='color:#c00000'>(vs NSX -9.16%)</span></td><td class='num'>3.27% <span class='muted'>(3x=9.8%)</span></td></tr><tr><td><b>SILVER</b> <span class='muted'>(SI=F·24/5)</span></td><td class='num'><b>$46.12</b></td><td class='num'>$52.51 <span style='color:#c00000'>(-12.17%)</span></td><td><span class='tag-sell'>BELOW 50d</span></td><td class='num'>$65.93 <span style='color:#c00000'>(-30.04%)</span></td><td class='num'>+6.85%</td><td class='num'>-11.70% <span style='color:#c00000'>(vs NSX -12.84%)</span></td><td class='num'>5.24% <span class='muted'>(3x=15.7%)</span></td></tr></tbody>
       </table>
     </div>
 
@@ -189,7 +189,7 @@ function mtTab(id, btn){
   btn.classList.add('active');
 }
 (function(){
-  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("2026-12-06T04:35:41Z")) / 60000));
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("2026-12-06T05:05:34Z")) / 60000));
   const txt = mins < 60 ? `(${mins}m ago)` : `(${Math.floor(mins/60)}h ${mins%60}m ago)`;
   const el = document.getElementById("ageBadge");
   if (el) el.textContent = txt;
