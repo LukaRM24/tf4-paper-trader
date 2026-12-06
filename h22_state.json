@@ -2,18 +2,18 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 1187.5461226480845,
-  "equity": 1175.238713378943,
+  "equity": 1176.3820246225246,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499044,
-  "last_bar_utc": "2026-12-06 12:59 UTC",
+  "last_bucket": 499045,
+  "last_bar_utc": "2026-12-06 13:59 UTC",
   "positions": {
     "XRPUSDT": {
       "side": -1,
       "entry_utc": "2026-12-05 05:59 UTC",
       "entry_px": 0.7353,
-      "last_px": 0.7719,
+      "last_px": 0.7685,
       "peak_px": 0.701,
-      "last_upnl": -12.307409269141539,
+      "last_upnl": -11.164098025560063,
       "stop_px": 0.8334038849745529,
       "trail_act_px": 0.6764376690152681,
       "stop_dist": 0.13342021620366248,
@@ -25,7 +25,7 @@
       "lev": 0.20986324858939465,
       "entry_fee": 0.13599182840382146,
       "funding_accrued": 0.09152250051577183,
-      "hours_held": 31
+      "hours_held": 32
     }
   },
   "total_trades": 6,
@@ -34,7 +34,6 @@
   "total_fees": 2.2097214280445505,
   "total_funding": 0.5278395425631549,
   "history_events": [
-    "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
@@ -132,6 +131,7 @@
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
     "[2026-12-06 12:59 UTC] TRAIL_STOP SOLUSDT @ $61.36 (Net $-2.63)",
     "[2026-12-06 12:59 UTC] TRAIL_STOP DOGEUSDT @ $0.04801 (Net $-6.09)",
+    "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}"
   ]
