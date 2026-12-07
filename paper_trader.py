@@ -751,8 +751,47 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     else:
         journal_rows = "<tr><td class='muted'>TF4-VTR-CHAMP EA initialized. Waiting for next daily close signal...</td></tr>"
 
-    # --- Classic MT5 Black & Lime Equity Chart + VIX/VIX3M Sub-Window ---
-    # Always plot live intraday curve (`H1`, updated every 30m) so the chart NEVER freezes on daily closes!
+    # --- Retro MT5 Lightweight Charts Payload (H1 Live + D1 Toggle, SVG Fallback) ---
+    def _build_lwc_series(df_in: pd.DataFrame, is_daily: bool, ind_col: str, ind_default: float):
+        eq_map, ind_map = {}, {}
+        if len(df_in) == 0:
+            return [], []
+        t_col = "date" if (is_daily and "date" in df_in.columns) else ("ts_trt" if "ts_trt" in df_in.columns else "date")
+        for _, row in df_in.iterrows():
+            raw_t = str(row.get(t_col, "")).strip()
+            if not raw_t:
+                continue
+            try:
+                ev = round(float(row["equity"]), 2)
+                iv = round(float(row[ind_col]) if (ind_col in df_in.columns and pd.notna(row[ind_col])) else float(ind_default), 4)
+            except Exception:
+                continue
+            if is_daily:
+                key = raw_t[:10]
+            else:
+                try:
+                    dt_naive = datetime.strptime(raw_t.replace(" TRT", "").strip(), "%Y-%m-%d %H:%M")
+                    key = int(dt_naive.replace(tzinfo=timezone.utc).timestamp())
+                except Exception:
+                    continue
+            eq_map[key] = ev
+            ind_map[key] = iv
+        keys = sorted(eq_map.keys())
+        return (
+            [{"time": k, "value": eq_map[k]} for k in keys],
+            [{"time": k, "value": ind_map[k]} for k in keys],
+        )
+
+    h1_eq_pts, h1_vr_pts = _build_lwc_series(intra_df, False, "vix_ratio", macro["vix_ratio"])
+    d1_eq_pts, d1_vr_pts = _build_lwc_series(eq_df, True, "vix_ratio", macro["vix_ratio"])
+    lwc_payload_json = json.dumps({
+        "defaultMode": "H1" if len(h1_eq_pts) >= 2 else "D1",
+        "H1": {"eq": h1_eq_pts, "ind": h1_vr_pts},
+        "D1": {"eq": d1_eq_pts, "ind": d1_vr_pts},
+        "nowVixRatio": round(float(macro["vix_ratio"]), 4),
+    })
+
+    # Classic SVG kept inside container as zero-flicker fallback if CDN is blocked
     plot_src = intra_df if len(intra_df) >= 2 else eq_df
     plot_mode = "H1 Live" if len(intra_df) >= 2 else "D1"
     svg_chart = "<div style='color:#00ff00;font-family:Consolas,monospace;padding:30px;text-align:center'>Waiting for chart bars...</div>"
@@ -842,6 +881,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     html = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TF4-VTR-CHAMP — MetaTrader 5 Paper Terminal</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   *{{box-sizing:border-box}}
   body{{background:#3a6ea5;background-image:linear-gradient(135deg,#2b547e 0%,#1f3b5c 100%);color:#111;font-family:'Tahoma','Segoe UI',Arial,sans-serif;font-size:12px;margin:0;padding:10px}}
@@ -880,6 +920,11 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
   .win-btn{{padding:4px 10px;border:1px solid #475569;background:#334155;color:#e2e8f0;text-decoration:none;font-weight:700;border-radius:2px}}
   .win-btn:hover{{background:#475569}}
   .win-btn.active{{background:#00ff00;color:#000;border-color:#00cc00}}
+  .tf-btn{{background:#dcd8c8;border:1px solid #666;padding:1px 6px;font-size:10px;font-family:Consolas,monospace;font-weight:700;cursor:pointer;color:#111}}
+  .tf-btn.active{{background:#000;color:#00ff00;border-color:#00a000}}
+  .lwc-shell{{position:relative;background:#000;width:100%}}
+  .lwc-hud{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:11px;color:#00ff00;text-shadow:0 0 3px #000}}
+  .lwc-hud-sub{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:10px;color:#00e5ff;text-shadow:0 0 3px #000}}
   @media(max-width:860px){{.workspace{{grid-template-columns:1fr}}}}
 </style></head><body>
 <div class="mt5-win">
@@ -933,10 +978,30 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
       </div>
     </div>
 
-    <!-- RIGHT MAIN PANE: MT5 Black & Lime Chart + VIX/VIX3M Sub-Window -->
+    <!-- RIGHT MAIN PANE: Retro MT5 Lightweight Charts + VIX/VIX3M Sub-Window -->
     <div class="pane">
-      <div class="pane-hdr"><span>TF4_EQUITY, {plot_mode} — Paper Equity &amp; VIX/VIX3M Oscillator</span><span>Signal Close: {st.get('last_date','—')}</span></div>
-      <div class="pane-body" style="background:#000;padding:2px">{svg_chart}</div>
+      <div class="pane-hdr">
+        <span>TF4_EQUITY, <span id="tfLbl">{plot_mode}</span> — Interactive MT5 Equity &amp; VIX/VIX3M</span>
+        <span style="display:flex;align-items:center;gap:4px">
+          <button id="btnH1" class="tf-btn active" onclick="setChartTF('H1')">H1 Live</button>
+          <button id="btnD1" class="tf-btn" onclick="setChartTF('D1')">D1</button>
+          <button class="tf-btn" onclick="resetChartZoom()">Fit</button>
+          <span style="margin-left:6px;font-weight:400">Signal Close: {st.get('last_date','—')}</span>
+        </span>
+      </div>
+      <div class="pane-body" style="background:#000;padding:2px">
+        <div id="lwcMainWrap" style="display:none">
+          <div class="lwc-shell" style="border-bottom:1px solid #333">
+            <div id="hudEq" class="lwc-hud"></div>
+            <div id="lwcEq" style="width:100%;height:235px"></div>
+          </div>
+          <div class="lwc-shell">
+            <div id="hudInd" class="lwc-hud-sub"></div>
+            <div id="lwcInd" style="width:100%;height:110px"></div>
+          </div>
+        </div>
+        <div id="svgFallback">{svg_chart}</div>
+      </div>
     </div>
   </div>
 
@@ -1034,6 +1099,119 @@ function mtTab(id, btn){{
   const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
   const el = document.getElementById("ageBadge");
   if (el) el.textContent = txt;
+}})();
+
+(function(){{
+  const DATA = {lwc_payload_json};
+  if (typeof LightweightCharts === 'undefined') return;
+  const wrap = document.getElementById('lwcMainWrap');
+  const fb = document.getElementById('svgFallback');
+  const eqEl = document.getElementById('lwcEq');
+  const indEl = document.getElementById('lwcInd');
+  if (!wrap || !eqEl || !indEl) return;
+  if ((DATA.H1.eq.length < 2) && (DATA.D1.eq.length < 2)) return;
+
+  wrap.style.display = 'block';
+  if (fb) fb.style.display = 'none';
+
+  const baseOpts = (showTime) => ({{
+    layout: {{ background: {{ type: 'solid', color: '#000000' }}, textColor: '#9fb89f', fontFamily: 'Consolas, monospace', fontSize: 10 }},
+    grid: {{ vertLines: {{ color: '#1a2e1a', style: 1 }}, horzLines: {{ color: '#1e361e', style: 1 }} }},
+    crosshair: {{ mode: 0, vertLine: {{ color: '#4ade80', width: 1, style: 2, labelBackgroundColor: '#00a000' }}, horzLine: {{ color: '#4ade80', width: 1, style: 2, labelBackgroundColor: '#00a000' }} }},
+    rightPriceScale: {{ borderColor: '#2a4a2a', scaleMargins: {{ top: 0.14, bottom: 0.10 }} }},
+    timeScale: {{ borderColor: '#2a4a2a', timeVisible: true, secondsVisible: false, visible: showTime }},
+    handleScroll: true, handleScale: true,
+  }});
+
+  const eqChart = LightweightCharts.createChart(eqEl, baseOpts(false));
+  const indChart = LightweightCharts.createChart(indEl, baseOpts(true));
+
+  const eqSeries = eqChart.addAreaSeries({{
+    lineColor: '#00ff00', lineWidth: 2,
+    topColor: 'rgba(0, 255, 0, 0.16)', bottomColor: 'rgba(0, 255, 0, 0.00)',
+    priceLineColor: '#00a000', crosshairMarkerVisible: true, crosshairMarkerRadius: 4,
+    priceFormat: {{ type: 'price', precision: 2, minMove: 0.01 }},
+  }});
+  eqSeries.createPriceLine({{ price: 1000.0, color: '#008800', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Start' }});
+
+  const indSeries = indChart.addLineSeries({{
+    color: '#00e5ff', lineWidth: 2, priceLineVisible: true,
+    priceFormat: {{ type: 'price', precision: 4, minMove: 0.0001 }},
+  }});
+  indSeries.createPriceLine({{ price: 0.90, color: '#d97706', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Stress' }});
+  indSeries.createPriceLine({{ price: 1.00, color: '#ef4444', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Panic' }});
+
+  let syncing = false;
+  eqChart.timeScale().subscribeVisibleLogicalRangeChange(r => {{
+    if (syncing || !r) return; syncing = true; indChart.timeScale().setVisibleLogicalRange(r); syncing = false;
+  }});
+  indChart.timeScale().subscribeVisibleLogicalRangeChange(r => {{
+    if (syncing || !r) return; syncing = true; eqChart.timeScale().setVisibleLogicalRange(r); syncing = false;
+  }});
+
+  let curTF = DATA.defaultMode;
+  let curStats = {{ hi: 1000, lo: 1000, last: 1000, lastInd: DATA.nowVixRatio }};
+  const fmtT = (t) => {{
+    if (typeof t === 'string') return t;
+    const d = new Date(t * 1000);
+    return d.toISOString().slice(0, 16).replace('T', ' ') + ' TRT';
+  }};
+  const setHud = (eqVal, indVal, tLabel) => {{
+    const lbl = curTF === 'H1' ? 'H1 Live' : 'D1';
+    const ts = tLabel ? `  [${{tLabel}}]` : '';
+    document.getElementById('hudEq').textContent =
+      `TF4_EQUITY,${{lbl}}  Start:1000.00  High:${{curStats.hi.toFixed(2)}}  Low:${{curStats.lo.toFixed(2)}}  Eq:${{eqVal.toFixed(2)}}${{ts}}`;
+    document.getElementById('hudInd').textContent =
+      `VIX/VIX3M(1) ${{indVal.toFixed(4)}}  [<0.90 Contango | 0.90-1.00 Stress | >=1.00 Panic]`;
+  }};
+
+  let eqByT = new Map(), indByT = new Map();
+  let syncingX = false;
+  const syncCrosshair = (srcIsEq, param) => {{
+    if (syncingX) return;
+    if (!param || !param.time) {{
+      setHud(curStats.last, curStats.lastInd, '');
+      syncingX = true;
+      (srcIsEq ? indChart : eqChart).clearCrosshairPosition();
+      syncingX = false;
+      return;
+    }}
+    const ev = eqByT.has(param.time) ? eqByT.get(param.time) : curStats.last;
+    const iv = indByT.has(param.time) ? indByT.get(param.time) : curStats.lastInd;
+    setHud(ev, iv, fmtT(param.time));
+    syncingX = true;
+    if (srcIsEq && indByT.has(param.time)) indChart.setCrosshairPosition(iv, param.time, indSeries);
+    else if (!srcIsEq && eqByT.has(param.time)) eqChart.setCrosshairPosition(ev, param.time, eqSeries);
+    syncingX = false;
+  }};
+  eqChart.subscribeCrosshairMove(p => syncCrosshair(true, p));
+  indChart.subscribeCrosshairMove(p => syncCrosshair(false, p));
+
+  window.setChartTF = function(tf) {{
+    if (!DATA[tf] || DATA[tf].eq.length < 2) return;
+    curTF = tf;
+    eqByT = new Map(DATA[tf].eq.map(p => [p.time, p.value]));
+    indByT = new Map(DATA[tf].ind.map(p => [p.time, p.value]));
+    eqSeries.setData(DATA[tf].eq);
+    indSeries.setData(DATA[tf].ind);
+    const vals = DATA[tf].eq.map(p => p.value);
+    const ivals = DATA[tf].ind.map(p => p.value);
+    curStats = {{ hi: Math.max(...vals), lo: Math.min(...vals), last: vals[vals.length - 1], lastInd: ivals[ivals.length - 1] }};
+    eqChart.timeScale().fitContent();
+    indChart.timeScale().fitContent();
+    setHud(curStats.last, curStats.lastInd, '');
+    document.getElementById('tfLbl').textContent = tf === 'H1' ? 'H1 Live' : 'D1';
+    document.getElementById('btnH1').classList.toggle('active', tf === 'H1');
+    document.getElementById('btnD1').classList.toggle('active', tf === 'D1');
+  }};
+  window.resetChartZoom = function() {{ eqChart.timeScale().fitContent(); indChart.timeScale().fitContent(); }};
+
+  new ResizeObserver(() => {{
+    const w = wrap.clientWidth;
+    if (w > 50) {{ eqChart.applyOptions({{ width: w }}); indChart.applyOptions({{ width: w }}); }}
+  }}).observe(wrap);
+
+  setChartTF(curTF);
 }})();
 </script>
 </body></html>"""
