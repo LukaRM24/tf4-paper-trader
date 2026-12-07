@@ -752,8 +752,9 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
         journal_rows = "<tr><td class='muted'>TF4-VTR-CHAMP EA initialized. Waiting for next daily close signal...</td></tr>"
 
     # --- Classic MT5 Black & Lime Equity Chart + VIX/VIX3M Sub-Window ---
-    plot_src = eq_df if len(eq_df) >= 5 else intra_df
-    plot_mode = "D1" if len(eq_df) >= 5 else "H1"
+    # Always plot live intraday curve (`H1`, updated every 30m) so the chart NEVER freezes on daily closes!
+    plot_src = intra_df if len(intra_df) >= 2 else eq_df
+    plot_mode = "H1 Live" if len(intra_df) >= 2 else "D1"
     svg_chart = "<div style='color:#00ff00;font-family:Consolas,monospace;padding:30px;text-align:center'>Waiting for chart bars...</div>"
     if len(plot_src) >= 2:
         vals = plot_src["equity"].to_numpy(dtype=float)

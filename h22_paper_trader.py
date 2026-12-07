@@ -82,11 +82,13 @@ def fetch_perp_1h_and_funding(sym: str) -> Tuple[List, List[Tuple[int, float]], 
     klines = None
     source_used = "binance"
     # 1. Klines with real taker_buy_quote_vol (exact Binance 12-field schema!)
+    # Prioritize REAL live Binance prices (`fapi.binance.com` -> `data-api.binance.vision` US-safe!)
+    # BEFORE testnet so thin testnet crash wicks NEVER inflate stops/trails!
     kline_bases = [
         ("fapi.binance.com", "https://fapi.binance.com/fapi/v1/klines"),
+        ("data-api.binance.vision", "https://data-api.binance.vision/api/v3/klines"),
         ("testnet.binancefuture.com", "https://testnet.binancefuture.com/fapi/v1/klines"),
         ("demo-fapi.binance.com", "https://demo-fapi.binance.com/fapi/v1/klines"),
-        ("data-api.binance.vision", "https://data-api.binance.vision/api/v3/klines"),
     ]
     for label, base_url in kline_bases:
         try:
@@ -948,8 +950,9 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
         journal_rows = "<tr><td class='muted'>L8-H22_ZERO_RUIN 1H EA initialized. Scanning all 6 Binance USDS-M perpetuals every hour...</td></tr>"
 
     # MT5 Black & Lime Equity Chart + Mean z_ofi24 Sub-Window
-    plot_src = eq_df if len(eq_df) >= 10 else intra_df
-    plot_mode = "D1" if len(eq_df) >= 10 else "H1"
+    # Always plot live intraday curve (`H1 Live`) so the chart updates every run!
+    plot_src = intra_df if len(intra_df) >= 2 else eq_df
+    plot_mode = "H1 Live" if len(intra_df) >= 2 else "D1"
     svg_chart = "<div style='color:#00ff00;font-family:Consolas,monospace;padding:30px;text-align:center'>Waiting for chart bars...</div>"
     if len(plot_src) >= 2:
         vals = plot_src["equity"].to_numpy(dtype=float)
@@ -1413,7 +1416,14 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False):
             for l in b_logs:
                 print(f"  {l}")
             if b_logs:
-                all_events.extend([f"[BYBIT] {x}" for x in b_logs if any(k in x for k in ("Buy", "Sell", "CLOSED", "Armed", "error"))])
+                prev_evs = st.get("history_events", [])
+                last_ev = prev_evs[-1] if prev_evs else ""
+                for x in b_logs:
+                    if any(k in x for k in ("Buy", "Sell", "CLOSED", "Armed", "error")):
+                        ev_str = f"[BYBIT] {x}"
+                        if ev_str != last_ev:
+                            all_events.append(ev_str)
+                            last_ev = ev_str
     elif use_binance:
         b_key = os.environ.get("BINANCE_TESTNET_API_KEY", "").strip()
         b_sec = os.environ.get("BINANCE_TESTNET_API_SECRET", "").strip()
