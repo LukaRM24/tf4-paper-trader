@@ -469,6 +469,33 @@ def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i:
     return out
 
 
+def _update_tf4_brake(st: dict, eq: float, ts_lbl: str, events: list) -> float:
+    """TF4 Brake: -20% from anchor peak -> 0.55x until +10% bounce off local trough, then re-anchor."""
+    anchor = max(float(st.get("anchor_peak", st.get("peak_equity", eq))), 1.0)
+    brake_on = bool(st.get("brake_on", False))
+    trough = float(st.get("trough_eq", eq))
+
+    if brake_on:
+        if eq < trough:
+            trough = eq
+        if eq >= trough * 1.10 - 1e-9:
+            brake_on = False
+            anchor = eq
+            events.append(f"[{ts_lbl}] BRAKE RELEASED (+10% off trough ${trough:,.2f} -> ${eq:,.2f}) | Size 1.00x, Re-anchored")
+    if not brake_on:
+        if eq > anchor:
+            anchor = eq
+        if (eq / anchor - 1.0) <= -0.20 + 1e-9:
+            brake_on = True
+            trough = eq
+            events.append(f"[{ts_lbl}] BRAKE ARMED (-20% from anchor ${anchor:,.2f} -> ${eq:,.2f}) | Size 0.55x until +10% trough bounce")
+
+    st["anchor_peak"] = anchor
+    st["brake_on"] = brake_on
+    st["trough_eq"] = trough
+    return 0.55 if brake_on else 1.00
+
+
 def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_diag: dict = None):
     eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
     intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
@@ -872,6 +899,12 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     tot_ret = (st["equity"] / st["start_capital"] - 1.0) * 100.0
     wr = (st["wins"] / st["total_trades"] * 100.0) if st["total_trades"] > 0 else 0.0
     dd = (st["equity"] / st["peak_equity"] - 1.0) * 100.0
+    if st.get("brake_on", False):
+        rel_px = float(st.get("trough_eq", st["equity"])) * 1.10
+        brake_lbl = f"<b style='color:#c00000'>0.55x ON (Rel &ge; ${rel_px:,.0f})</b>"
+    else:
+        arm_px = float(st.get("anchor_peak", st["peak_equity"])) * 0.80
+        brake_lbl = f"<b style='color:#008000'>1.00x (-20%/+10% @ ${arm_px:,.0f})</b>"
     reg_col = "#c00000" if macro["vix_ratio"] >= 1.0 else ("#b45309" if macro["vix_ratio"] >= 0.90 else "#008000")
     now_utc = datetime.now(timezone.utc)
     tr_now_str = now_utc.astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
@@ -969,6 +1002,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
           <div class="kv"><span>Free Buying Power</span><b>${free_margin_1k:,.0f} ({gross_lev_now:.2f}x / 8.0x)</b></div>
           <div class="kv"><span>Margin Level</span><b>{margin_lvl_pct:,.0f}%</b></div>
           <div class="kv"><span>Drawdown / Peak</span><b>{dd:.2f}% / ${st['peak_equity']:,.2f}</b></div>
+          <div class="kv"><span>Brake (-20%→+10%)</span>{brake_lbl}</div>
           <div class="kv"><span>Closed Deals / WR</span><b>{st['total_trades']} ({wr:.1f}%)</b></div>
         </div>
       </div>
@@ -1330,7 +1364,7 @@ def run_paper_step(use_alpaca: bool = False):
             upnl_pre += pos["last_upnl"]
         st["equity"] = st["cash"] + upnl_pre
         st["peak_equity"] = max(st["peak_equity"], st["equity"])
-        dd_mult = 0.55 if (st["equity"] / st["peak_equity"] - 1.0) <= -0.20 else 1.00
+        dd_mult = _update_tf4_brake(st, st["equity"], asof_str, all_events)
 
         # 2. Evaluate exact daily close TF4-VTR-CHAMP signals
         cur_gross_lev = sum(p["lev"] for p in st["positions"].values())
@@ -1428,6 +1462,7 @@ def run_paper_step(use_alpaca: bool = False):
         upnl_tot = sum(p.get("last_upnl", 0.0) for p in st["positions"].values())
         st["equity"] = st["cash"] + upnl_tot
         st["peak_equity"] = max(st["peak_equity"], st["equity"])
+        _update_tf4_brake(st, st["equity"], asof_str, all_events)
         st["last_date"] = asof_str
         append_equity_csv({
             "date": asof_str, "equity": round(st["equity"], 2), "cash": round(st["cash"], 2),
@@ -1504,6 +1539,7 @@ def run_paper_step(use_alpaca: bool = False):
         upnl_live += pos["last_upnl"]
     st["equity"] = st["cash"] + upnl_live
     st["peak_equity"] = max(st["peak_equity"], st["equity"])
+    _update_tf4_brake(st, st["equity"], now_ny.strftime("%Y-%m-%d %H:%M NY"), all_events)
 
     if all_events:
         st["history_events"] = (st.get("history_events", []) + all_events)[-100:]

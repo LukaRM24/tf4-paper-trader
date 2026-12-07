@@ -54,8 +54,9 @@ STOP_SLIP = 0.00025
 RISK_BUDGET = 0.028
 MAX_ASSET_LEV = 1.50
 MAX_PORT_LEV = 4.00
-DD_THRESH = -0.18
+DD_THRESH = -0.20
 DD_MULT = 0.55
+DD_COOL_DAYS = 14
 MAX_HOLD_HOURS = 168
 
 TR_TZ = ZoneInfo("Europe/Istanbul")
@@ -946,6 +947,27 @@ def build_h22_diagnostics(ctx: Dict, live_px: Dict[str, float]) -> Tuple[Dict, f
 # ---------------------------------------------------------------------------
 # RETRO MT5 DASHBOARD BUILDER (WINDOW 2: h22.html)
 # ---------------------------------------------------------------------------
+def _update_h22_brake(st: dict, eq: float, now_ts_sec: int, ts_lbl: str, events: list) -> float:
+    """H22 Brake: -20% from anchor peak -> 0.55x for 14 days, then return to 1.00x & re-anchor."""
+    anchor = max(float(st.get("anchor_peak", st.get("peak_equity", eq))), 1.0)
+    cool_until = st.get("cool_until_ts")
+
+    if cool_until is not None and now_ts_sec >= int(cool_until):
+        cool_until = None
+        anchor = eq
+        events.append(f"[{ts_lbl}] BRAKE RELEASED (14d cool-off complete) | Size 1.00x, Re-anchored @ ${eq:,.2f}")
+    if cool_until is None:
+        if eq > anchor:
+            anchor = eq
+        if (eq / anchor - 1.0) <= DD_THRESH + 1e-9:
+            cool_until = int(now_ts_sec + DD_COOL_DAYS * 86400)
+            events.append(f"[{ts_lbl}] BRAKE ARMED (-20% from anchor ${anchor:,.2f} -> ${eq:,.2f}) | Size 0.55x for {DD_COOL_DAYS}d")
+
+    st["anchor_peak"] = anchor
+    st["cool_until_ts"] = cool_until
+    return DD_MULT if (cool_until is not None and now_ts_sec < int(cool_until)) else 1.0
+
+
 def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, binance_summary: Optional[Dict] = None):
     eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
     intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
@@ -1237,6 +1259,13 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
     roi = (st["equity"] / st["start_capital"] - 1.0) * 100.0
     dd = (st["equity"] / max(st["peak_equity"], 1e-9) - 1.0) * 100.0
     eq_col = "#008000" if roi >= 0 else "#c00000"
+    cu = st.get("cool_until_ts")
+    if cu is not None and now_utc.timestamp() < float(cu):
+        rem_d = max(0.1, (float(cu) - now_utc.timestamp()) / 86400.0)
+        h22_brake_lbl = f"<b style='color:#c00000'>0.55x ON ({rem_d:.1f}d left)</b>"
+    else:
+        arm_px = float(st.get("anchor_peak", st["peak_equity"])) * (1.0 + DD_THRESH)
+        h22_brake_lbl = f"<b style='color:#008000'>1.00x (-20%/14d @ ${arm_px:,.0f})</b>"
 
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1321,7 +1350,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
           <div class="kv"><span>Idle Cash (Free)</span><b style="color:#008000">${idle_cash_1k:,.2f}</b></div>
           <div class="kv"><span>Margin Used (25%)</span><b>${used_margin_1k:,.2f}</b></div>
           <div class="kv"><span>Gross Leverage</span><b>{gross_lev:.2f}x / 4.00x</b></div>
-          <div class="kv"><span>Drawdown / Throttle</span><b>{dd:.2f}% {'(0.55x ON)' if dd <= -18.0 else '(1.00x)'}</b></div>
+          <div class="kv"><span>Drawdown / Brake</span><span><b>{dd:.2f}%</b> · {h22_brake_lbl}</span></div>
           <div class="kv"><span>Total Fees / Funding</span><b>-${st['total_fees']:.2f} / {st['total_funding']:+.2f}</b></div>
         </div>
       </div>
@@ -1664,8 +1693,7 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
             upnl_pre += pos["last_upnl"]
         st["equity"] = st["cash"] + upnl_pre
         st["peak_equity"] = max(st["peak_equity"], st["equity"])
-        dd_now = (st["equity"] / max(st["peak_equity"], 1e-9) - 1.0)
-        dd_mult = DD_MULT if dd_now <= DD_THRESH else 1.0
+        dd_mult = _update_h22_brake(st, st["equity"], ts_end_min * 60, bar_utc_str, all_events)
 
         # 2. Evaluate exact locked L8-H22_ZERO_RUIN entries on closed bar `t`
         if ctx["mom_valid"][t]:
@@ -1733,6 +1761,7 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
         upnl_live += pos["last_upnl"]
     st["equity"] = st["cash"] + upnl_live
     st["peak_equity"] = max(st["peak_equity"], st["equity"])
+    _update_h22_brake(st, st["equity"], int(datetime.now(timezone.utc).timestamp()), datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), all_events)
 
     diag, mean_z_ofi = build_h22_diagnostics(ctx, live_px)
     today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
