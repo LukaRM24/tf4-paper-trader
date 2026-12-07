@@ -43,15 +43,20 @@ jobs:
             python paper_trader.py
           fi
 
-      - name: Run Window 2 — L8-H22_ZERO_RUIN (Crypto Perps 1H · Bybit Demo $10k)
+      - name: Run Window 2 — L8-H22_ZERO_RUIN (Crypto Perps 1H · Hyperliquid Testnet)
         env:
+          HYPERLIQUID_TESTNET_PRIVATE_KEY: ${{ secrets.HYPERLIQUID_TESTNET_PRIVATE_KEY }}
+          HYPERLIQUID_TESTNET_ADDRESS: ${{ secrets.HYPERLIQUID_TESTNET_ADDRESS }}
           BYBIT_DEMO_API_KEY: ${{ secrets.BYBIT_DEMO_API_KEY }}
           BYBIT_DEMO_API_SECRET: ${{ secrets.BYBIT_DEMO_API_SECRET }}
           BINANCE_TESTNET_API_KEY: ${{ secrets.BINANCE_TESTNET_API_KEY }}
           BINANCE_TESTNET_API_SECRET: ${{ secrets.BINANCE_TESTNET_API_SECRET }}
           BINANCE_TESTNET_BASE_URL: ${{ secrets.BINANCE_TESTNET_BASE_URL }}
         run: |
-          if [ -n "$BYBIT_DEMO_API_KEY" ]; then
+          if [ -n "$HYPERLIQUID_TESTNET_PRIVATE_KEY" ]; then
+            pip install -q hyperliquid-python-sdk eth-account
+            python h22_paper_trader.py --hyperliquid
+          elif [ -n "$BYBIT_DEMO_API_KEY" ]; then
             python h22_paper_trader.py --bybit
           elif [ -n "$BINANCE_TESTNET_API_KEY" ]; then
             python h22_paper_trader.py --binance

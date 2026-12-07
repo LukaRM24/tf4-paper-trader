@@ -886,7 +886,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
   <div class="win-switcher">
     <span style="font-weight:700;color:#94a3b8;margin-right:4px">TERMINAL WINDOWS:</span>
     <a class="win-btn active" href="index.html">Window 1: TF4-VTR-CHAMP · TradFi (Alpaca $10k)</a>
-    <a class="win-btn" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Bybit Demo $10k)</a>
+    <a class="win-btn" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Hyperliquid Testnet)</a>
   </div>
   <div class="titlebar">
     <div>▣ TF4-VTR-CHAMP — MetaTrader 5 Cloud Paper Terminal (Trial N=11)</div>

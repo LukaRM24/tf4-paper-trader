@@ -720,6 +720,166 @@ class BybitDemoBroker:
 
 
 # ---------------------------------------------------------------------------
+# HYPERLIQUID TESTNET (ON-CHAIN PERPS, ZERO US GEO-BLOCK!) REAL BROKER MIRROR
+# ---------------------------------------------------------------------------
+class HyperliquidTestnetBroker:
+    """Executes live paper perps + server-side trigger stops on Hyperliquid Testnet.
+    Works natively from US GitHub Actions IPs with ZERO geo-blocking and ZERO KYC!
+    Requires `hyperliquid-python-sdk` and `eth-account` plus `HYPERLIQUID_TESTNET_PRIVATE_KEY`.
+    """
+
+    def __init__(self, private_key: str, account_address: Optional[str] = None):
+        pk = private_key.strip()
+        if not pk.startswith("0x"):
+            pk = "0x" + pk
+        self.private_key = pk
+        self.account_address = (account_address or "").strip() or None
+        self.base_url = "https://api.hyperliquid-testnet.xyz"
+
+    @staticmethod
+    def _round_px(px: float) -> float:
+        # Hyperliquid requires <= 5 significant figures for trigger/limit prices
+        if px <= 0:
+            return 0.0
+        mag = math.floor(math.log10(abs(px)))
+        dec = max(0, 4 - mag)
+        return round(px, min(dec, 6))
+
+    def reconcile(self, st: dict, live_px: Dict[str, float]) -> Tuple[Optional[Dict], List[str]]:
+        try:
+            from eth_account import Account
+            from hyperliquid.exchange import Exchange
+            from hyperliquid.info import Info
+        except ImportError as e:
+            return None, [f"Hyperliquid SDK missing ({e}); pip install hyperliquid-python-sdk"]
+
+        try:
+            wallet = Account.from_key(self.private_key)
+            addr = self.account_address or wallet.address
+            info = Info(self.base_url, skip_ws=True)
+            exchange = Exchange(wallet, self.base_url, account_address=addr)
+
+            meta = info.meta()
+            sz_dec_map = {u["name"]: int(u["szDecimals"]) for u in meta.get("universe", [])}
+            user_state = info.user_state(addr)
+            ms = user_state.get("marginSummary", {})
+            total_eq = float(ms.get("accountValue", 0.0))
+            withdrawable = float(user_state.get("withdrawable", 0.0))
+            if total_eq < 10.0:
+                return None, [f"Hyperliquid Testnet wallet {addr[:10]}... has ${total_eq:.2f} USDC — claim free Testnet USDC at https://app.hyperliquid-testnet.xyz/drip"]
+
+            # Mirror at min(actual testnet equity, 10x $1k ledger) so $1,000 testnet faucet scales cleanly 1:1 (or up to $10k if funded!)
+            trade_eq = min(total_eq, max(total_eq if total_eq < 2500.0 else 2500.0, st["equity"] * 10.0))
+            logs = [f"Connected Hyperliquid Testnet ({addr[:10]}...) | Eq=${total_eq:,.2f} | Cap=${trade_eq:,.0f}"]
+
+            pos_map: Dict[str, float] = {}
+            upnl_tot = 0.0
+            for ap in user_state.get("assetPositions", []):
+                p = ap.get("position", {})
+                coin = p.get("coin")
+                if coin:
+                    pos_map[coin] = float(p.get("szi", 0.0))
+                    upnl_tot += float(p.get("unrealizedPnl", 0.0))
+
+            open_ords = info.open_orders(addr) or []
+
+            for sym in PERP_6:
+                coin = sym.replace("USDT", "")
+                if coin not in sz_dec_map:
+                    # e.g. XRP is Mainnet-only on Hyperliquid; skip cleanly without errors
+                    continue
+                sz_dec = sz_dec_map[coin]
+                step = 10.0 ** (-sz_dec)
+                px = live_px[sym]
+                cur_amt = pos_map.get(coin, 0.0)
+                target_p = st["positions"].get(sym)
+                coin_ords = [o for o in open_ords if o.get("coin") == coin]
+
+                if not target_p:
+                    for o in coin_ords:
+                        exchange.cancel(coin, int(o["oid"]))
+                    if abs(cur_amt) >= step:
+                        exchange.market_close(coin)
+                        logs.append(f"HL {coin}: CLOSED {cur_amt} -> FLAT")
+                    continue
+
+                target_notl = trade_eq * float(target_p["lev"])
+                target_abs = round(math.floor((target_notl / max(px, 1e-9)) / step + 1e-12) * step, sz_dec)
+                if target_abs * px < 11.0 or target_abs < step:
+                    logs.append(f"HL {coin}: notional ${target_abs*px:.1f} < $11 min, skipped")
+                    continue
+                target_amt = target_abs * int(target_p["side"])
+                desired_sp = self._round_px(float(target_p["stop_px"]))
+
+                try:
+                    exchange.update_leverage(5, coin, is_cross=True)
+                except Exception:
+                    pass
+
+                # Flip if opposite side
+                if cur_amt != 0.0 and (cur_amt * target_amt < 0):
+                    for o in coin_ords:
+                        exchange.cancel(coin, int(o["oid"]))
+                    exchange.market_close(coin)
+                    cur_amt = 0.0
+                    coin_ords = []
+
+                # Open / adjust if delta > 10%
+                if abs(cur_amt) < step or abs(cur_amt - target_amt) > max(step, abs(target_amt) * 0.10):
+                    delta = target_amt - cur_amt
+                    abs_d = round(math.floor(abs(delta) / step + 1e-12) * step, sz_dec)
+                    if abs_d >= step and abs_d * px >= 11.0:
+                        is_buy = delta > 0
+                        res = exchange.market_open(coin, is_buy, abs_d, None, 0.03)
+                        ok_s = res.get("status", "err") if isinstance(res, dict) else str(res)[:60]
+                        logs.append(f"HL {coin}: {'BUY' if is_buy else 'SELL'} {abs_d} -> {target_amt} @ {target_p['lev']:.2f}x ({ok_s})")
+                        if ok_s == "ok":
+                            cur_amt = target_amt
+
+                # Arm / ratchet server-side reduce-only trigger stop-loss
+                if abs(cur_amt) >= step and desired_sp > 0:
+                    has_good_sl = any(
+                        abs(float(o.get("triggerPx", 0.0)) - desired_sp) / max(desired_sp, 1e-9) < 0.008
+                        for o in coin_ords if o.get("reduceOnly")
+                    )
+                    if not has_good_sl:
+                        for o in coin_ords:
+                            if o.get("reduceOnly"):
+                                exchange.cancel(coin, int(o["oid"]))
+                        sl_buy = cur_amt < 0
+                        sl_lim = self._round_px(desired_sp * (1.03 if sl_buy else 0.97))
+                        sres = exchange.order(
+                            coin, sl_buy, round(abs(cur_amt), sz_dec), sl_lim,
+                            {"trigger": {"triggerPx": desired_sp, "isMarket": True, "tpsl": "sl"}},
+                            reduce_only=True,
+                        )
+                        sok = sres.get("status", "err") if isinstance(sres, dict) else str(sres)[:60]
+                        logs.append(f"HL {coin}: Armed server-side SL @ ${desired_sp} ({sok})")
+                    else:
+                        logs.append(f"HL {coin}: Holding {cur_amt} · Server-Side SL LIVE @ ${desired_sp}")
+
+            # Refresh summary
+            us2 = info.user_state(addr)
+            ms2 = us2.get("marginSummary", {})
+            total_eq = float(ms2.get("accountValue", total_eq))
+            withdrawable = float(us2.get("withdrawable", withdrawable))
+            upnl_tot = sum(float(ap.get("position", {}).get("unrealizedPnl", 0.0)) for ap in us2.get("assetPositions", []))
+            summary = {
+                "broker_name": "Hyperliquid Testnet",
+                "equity": total_eq,
+                "wallet": total_eq - upnl_tot,
+                "available": withdrawable,
+                "upnl": upnl_tot,
+                "trade_eq_cap": trade_eq,
+                "base_url": self.base_url,
+                "logs": logs,
+            }
+            return summary, logs
+        except Exception as e:
+            return None, [f"Hyperliquid Testnet error: {str(e)[:150]}"]
+
+
+# ---------------------------------------------------------------------------
 # LIVE DIAGNOSTICS + GO / NO-GO CHECKLIST (PER COIN)
 # ---------------------------------------------------------------------------
 def build_h22_diagnostics(ctx: Dict, live_px: Dict[str, float]) -> Tuple[Dict, float]:
@@ -1008,9 +1168,9 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
             f"</svg>"
         )
 
-    # Broker Mirror Sidebar Box (Bybit Demo or Binance Testnet)
+    # Broker Mirror Sidebar Box (Hyperliquid Testnet, Bybit Demo, or Binance Testnet)
     bin_bar_txt = ""
-    b_label = binance_summary.get("broker_name", "Bybit Demo Perps") if binance_summary else "Bybit Demo Perps"
+    b_label = binance_summary.get("broker_name", "Hyperliquid Testnet") if binance_summary else "Hyperliquid Testnet"
     if binance_summary:
         bu = binance_summary["upnl"]
         bu_col = "#008000" if bu >= 0 else "#c00000"
@@ -1020,16 +1180,16 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
             f"<div class='nav-body'>"
             f"<div class='kv'><span>Account Equity</span><b>${binance_summary['equity']:,.2f}</b></div>"
             f"<div class='kv'><span>Unrealized P&amp;L</span><b style='color:{bu_col}'>${bu:+,.2f}</b></div>"
-            f"<div class='kv'><span>Available USDT</span><b>${binance_summary['available']:,.2f}</b></div>"
-            f"<div class='kv'><span>Sizing Cap</span><b>$10,000 Base (Server SL ON)</b></div>"
+            f"<div class='kv'><span>Available USDC/T</span><b>${binance_summary['available']:,.2f}</b></div>"
+            f"<div class='kv'><span>Sizing Cap</span><b>${binance_summary['trade_eq_cap']:,.0f} Base (Server SL ON)</b></div>"
             f"</div></div>"
         )
         bin_bar_txt = f"<span><b>{b_label}:</b> <b style='color:#000080'>${binance_summary['equity']:,.2f}</b> (<b style='color:{bu_col}'>{bu:+,.2f}</b>)</span>"
     else:
         bin_box = (
             "<div class='pane' style='margin-top:6px'>"
-            "<div class='pane-hdr'><span>Broker Mirror: Bybit Demo Perps</span><span style='color:#b45309'>STANDBY</span></div>"
-            "<div class='nav-body muted' style='font-size:10px'>Add <b>BYBIT_DEMO_API_KEY</b> &amp; <b>BYBIT_DEMO_API_SECRET</b> in GitHub Secrets to mirror $10,000 paper perps + server-side stops live.</div></div>"
+            "<div class='pane-hdr'><span>Broker Mirror: Hyperliquid Testnet</span><span style='color:#b45309'>STANDBY</span></div>"
+            "<div class='nav-body muted' style='font-size:10px'>Add <b>HYPERLIQUID_TESTNET_PRIVATE_KEY</b> in GitHub Secrets (zero geo-block on US runners!) to mirror paper perps + server-side stops live.</div></div>"
         )
 
     now_utc = datetime.now(timezone.utc)
@@ -1084,7 +1244,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
   <div class="win-switcher">
     <span style="font-weight:700;color:#94a3b8;margin-right:4px">TERMINAL WINDOWS:</span>
     <a class="win-btn" href="index.html">Window 1: TF4-VTR-CHAMP · TradFi (Alpaca $10k)</a>
-    <a class="win-btn active" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Bybit Demo $10k)</a>
+    <a class="win-btn active" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Hyperliquid Testnet)</a>
   </div>
   <div class="titlebar">
     <span>MetaTrader 5 — L8-H22_ZERO_RUIN · PERP_6 1H (VWAP + Real OFI + Funding)</span>
@@ -1226,7 +1386,7 @@ function mtTab(id, btn){{
 # ---------------------------------------------------------------------------
 # MAIN 1H CLOSED-BAR + LIVE STEP ENGINE
 # ---------------------------------------------------------------------------
-def run_h22_step(use_binance: bool = False, use_bybit: bool = False):
+def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperliquid: bool = False):
     print("Fetching live PERP_6 1H klines (real OFI) & 8h funding...")
     aligned, fund_map, live_px, src_lbl = fetch_all_perp_data()
     ctx = compute_h22_context(aligned, fund_map)
@@ -1404,9 +1564,27 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False):
         "open_pos": len(st["positions"]), "mean_z_ofi": round(mean_z_ofi, 4),
     })
 
-    # 4. Reconcile real Crypto Perps Paper Broker ($10,000 scale = 10x $1k ledger)
+    # 4. Reconcile real Crypto Perps Paper Broker (Hyperliquid Testnet > Bybit Demo > Binance Testnet)
     broker_summary = None
-    if use_bybit:
+    if use_hyperliquid:
+        hl_pk = os.environ.get("HYPERLIQUID_TESTNET_PRIVATE_KEY", "").strip()
+        hl_addr = os.environ.get("HYPERLIQUID_TESTNET_ADDRESS", "").strip() or None
+        if hl_pk:
+            print("Reconciling live perpetual positions & server-side stops with Hyperliquid Testnet...")
+            broker = HyperliquidTestnetBroker(hl_pk, hl_addr)
+            broker_summary, b_logs = broker.reconcile(st, live_px)
+            for l in b_logs:
+                print(f"  {l}")
+            if b_logs:
+                prev_evs = st.get("history_events", [])
+                last_ev = prev_evs[-1] if prev_evs else ""
+                for x in b_logs:
+                    if any(k in x for k in ("BUY", "SELL", "CLOSED", "Armed", "error", "USDC")):
+                        ev_str = f"[HL] {x}"
+                        if ev_str != last_ev:
+                            all_events.append(ev_str)
+                            last_ev = ev_str
+    elif use_bybit:
         y_key = os.environ.get("BYBIT_DEMO_API_KEY", "").strip()
         y_sec = os.environ.get("BYBIT_DEMO_API_SECRET", "").strip()
         if y_key and y_sec:
@@ -1446,7 +1624,8 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
+    ap.add_argument("--hyperliquid", action="store_true", help="Mirror orders & server-side stops to Hyperliquid Testnet (zero US geo-block)")
     ap.add_argument("--bybit", action="store_true", help="Mirror orders & server-side stops to Bybit Demo V5 API ($10k base)")
     ap.add_argument("--binance", action="store_true", help="Mirror orders & server-side stops to Binance Futures Testnet ($10k base)")
     args = ap.parse_args()
-    run_h22_step(use_binance=args.binance, use_bybit=args.bybit)
+    run_h22_step(use_binance=args.binance, use_bybit=args.bybit, use_hyperliquid=args.hyperliquid)
