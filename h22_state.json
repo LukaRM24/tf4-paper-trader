@@ -2,18 +2,18 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 1187.2686088838304,
-  "equity": 1173.1027489229814,
+  "equity": 1172.5639930188217,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499080,
-  "last_bar_utc": "2026-12-08 00:59 UTC",
+  "last_bucket": 499081,
+  "last_bar_utc": "2026-12-08 01:59 UTC",
   "positions": {
     "XRPUSDT": {
       "side": -1,
       "entry_utc": "2026-12-05 05:59 UTC",
       "entry_px": 0.7353,
-      "last_px": 0.784,
+      "last_px": 0.7853,
       "peak_px": 0.701,
-      "last_upnl": -16.376252224240236,
+      "last_upnl": -16.81340064090372,
       "stop_px": 0.8334038849745529,
       "trail_act_px": 0.6764376690152681,
       "stop_dist": 0.13342021620366248,
@@ -25,15 +25,15 @@
       "lev": 0.20986324858939465,
       "entry_fee": 0.13599182840382146,
       "funding_accrued": 0.03228198748436896,
-      "hours_held": 67
+      "hours_held": 68
     },
     "SOLUSDT": {
       "side": -1,
       "entry_utc": "2026-12-07 18:59 UTC",
       "entry_px": 59.66,
-      "last_px": 59.15,
-      "peak_px": 58.87,
-      "last_upnl": 1.7273272874333807,
+      "last_px": 59.18,
+      "peak_px": 58.68,
+      "last_upnl": 1.6257197999372952,
       "stop_px": 69.32110993172677,
       "trail_act_px": 53.86333404096393,
       "stop_dist": 0.1619361369716188,
@@ -45,14 +45,14 @@
       "lev": 0.1729076691813843,
       "entry_fee": 0.1111348829069642,
       "funding_accrued": 0.020206342346720765,
-      "hours_held": 6
+      "hours_held": 7
     },
     "DOGEUSDT": {
       "side": -1,
       "entry_utc": "2026-12-08 00:59 UTC",
       "entry_px": 0.04833,
       "last_px": 0.04822,
-      "peak_px": 0.04833,
+      "peak_px": 0.04808,
       "last_upnl": 0.48306497595779513,
       "stop_px": 0.05580869363624135,
       "trail_act_px": 0.04384278381825519,
@@ -65,7 +65,7 @@
       "lev": 0.18094604028733993,
       "entry_fee": 0.12734471066203884,
       "funding_accrued": 0.0,
-      "hours_held": 0
+      "hours_held": 1
     }
   },
   "total_trades": 6,
