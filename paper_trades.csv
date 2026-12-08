@@ -1,0 +1,2 @@
+trade_id,asset,proxy,side,entry_date,exit_date,entry_px,exit_px,qty,notional,gross_pnl,fees,roll,net_pnl,roi_pct,exit_reason
+1,SPX,SPY,SHORT,2026-12-07,2026-12-08,721.14,724.36,2.747622,1981.42,-8.85,0.99,0.03,-9.87,-0.5,regime_exit
