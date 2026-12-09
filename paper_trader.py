@@ -1169,6 +1169,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
           <div class="kv"><span>Drawdown / Peak</span><b>{dd:.2f}% / ${st['peak_equity']:,.2f}</b></div>
           <div class="kv"><span>Brake (-20%→+10%)</span>{brake_lbl}</div>
           <div class="kv"><span>Closed Deals / WR</span><b>{st['total_trades']} ({wr:.1f}%)</b></div>
+          <div class="kv"><span>Total Fees / Roll</span><b>-${st['total_fees']:.2f}</b></div>
         </div>
       </div>
       <div class="pane">

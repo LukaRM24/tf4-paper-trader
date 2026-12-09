@@ -1340,7 +1340,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
         bu = binance_summary["upnl"]
         bu_col = "#008000" if bu >= 0 else "#c00000"
         bin_box = (
-            f"<div class='pane' style='margin-top:6px'>"
+            f"<div class='pane'>"
             f"<div class='pane-hdr'><span>Broker Mirror: {b_label}</span><span style='color:#008000'>● LIVE</span></div>"
             f"<div class='nav-body'>"
             f"<div class='kv'><span>Account Equity</span><b>${binance_summary['equity']:,.2f}</b></div>"
@@ -1349,10 +1349,10 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
             f"<div class='kv'><span>Sizing Cap</span><b>${binance_summary['trade_eq_cap']:,.0f} Base (Server SL ON)</b></div>"
             f"</div></div>"
         )
-        bin_bar_txt = f"<span><b>{b_label}:</b> <b style='color:#000080'>${binance_summary['equity']:,.2f}</b> (<b style='color:{bu_col}'>{bu:+,.2f}</b>)</span>"
+        bin_bar_txt = f"<span class='tb-chip'>{b_label}: <b>${binance_summary['equity']:,.2f}</b> (<span style='color:{bu_col}'>{bu:+,.2f}</span>)</span>"
     else:
         bin_box = (
-            "<div class='pane' style='margin-top:6px'>"
+            "<div class='pane'>"
             "<div class='pane-hdr'><span>Broker Mirror: Hyperliquid Testnet</span><span style='color:#b45309'>STANDBY</span></div>"
             "<div class='nav-body muted' style='font-size:10px'>Add <b>HYPERLIQUID_TESTNET_PRIVATE_KEY</b> in GitHub Secrets (zero geo-block on US runners!) to mirror paper perps + server-side stops live.</div></div>"
         )
@@ -1362,6 +1362,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
     iso_utc = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     next_dec_iso, next_dec_trt = _next_h22_decision_dt(now_utc, st.get("last_bar_utc"))
     roi = (st["equity"] / st["start_capital"] - 1.0) * 100.0
+    wr = (st["wins"] / st["total_trades"] * 100.0) if st["total_trades"] > 0 else 0.0
     dd = (st["equity"] / max(st["peak_equity"], 1e-9) - 1.0) * 100.0
     eq_col = "#008000" if roi >= 0 else "#c00000"
     cu = st.get("cool_until_ts")
@@ -1372,53 +1373,55 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
         arm_px = float(st.get("anchor_peak", st["peak_equity"])) * (1.0 + DD_THRESH)
         h22_brake_lbl = f"<b style='color:#008000'>1.00x (-20%/14d @ ${arm_px:,.0f})</b>"
 
-    html = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    html = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="300">
-<title>MetaTrader 5 — L8-H22_ZERO_RUIN Crypto Perps 1H</title>
+<title>L8-H22_ZERO_RUIN — MetaTrader 5 Paper Terminal</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   *{{box-sizing:border-box}}
-  body{{font-family:Tahoma,'Segoe UI',Arial,sans-serif;font-size:12px;background:#d4d0c8;color:#111;margin:0;padding:0}}
-  .mt5-win{{max-width:1440px;margin:0 auto;border:2px solid #404040;background:#d4d0c8;box-shadow:0 4px 16px rgba(0,0,0,.35)}}
+  body{{background:#3a6ea5;background-image:linear-gradient(135deg,#2b547e 0%,#1f3b5c 100%);color:#111;font-family:'Tahoma','Segoe UI',Arial,sans-serif;font-size:12px;margin:0;padding:10px}}
+  .mt5-win{{max-width:1340px;margin:0 auto;background:#ece9d8;border:2px solid #003c74;box-shadow:0 10px 28px rgba(0,0,0,.45)}}
   .win-switcher{{background:#1e293b;color:#cbd5e1;padding:4px 8px;display:flex;gap:6px;align-items:center;border-bottom:2px solid #0f172a;font-size:11px;flex-wrap:wrap}}
   .win-btn{{padding:4px 10px;border:1px solid #475569;background:#334155;color:#e2e8f0;text-decoration:none;font-weight:700;border-radius:2px}}
   .win-btn:hover{{background:#475569}}
   .win-btn.active{{background:#00ff00;color:#000;border-color:#00cc00}}
-  .titlebar{{background:linear-gradient(90deg,#0a246a,#3a6ea5);color:#fff;padding:5px 10px;font-weight:700;display:flex;justify-content:space-between;align-items:center;font-size:12px}}
-  .toolbar{{background:#ece9d8;border-bottom:1px solid #808080;padding:4px 10px;display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:11px}}
-  .tb-pill{{background:#fff;border:1px solid #808080;padding:2px 7px;font-family:Consolas,monospace;font-weight:700}}
-  .workspace{{display:grid;grid-template-columns:300px 1fr;gap:6px;padding:6px;background:#808080}}
-  @media(max-width:980px){{.workspace{{grid-template-columns:1fr}}}}
-  .pane{{background:#fff;border:1px solid #404040;display:flex;flex-direction:column}}
-  .pane-hdr{{background:#ece9d8;border-bottom:1px solid #808080;padding:3px 7px;font-weight:700;font-size:11px;color:#111;display:flex;justify-content:space-between}}
-  .pane-body{{padding:0;overflow:auto}}
-  .nav-body{{padding:6px 8px;background:#faf9f5;font-size:11px}}
-  .kv{{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dotted #d0cdc0}}
+  .titlebar{{background:linear-gradient(90deg,#0a246a 0%,#3a6ea5 65%,#7ca6d8 100%);color:#fff;padding:5px 10px;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:12px;gap:8px;flex-wrap:wrap}}
+  .menubar{{background:#ece9d8;border-bottom:1px solid #aca899;padding:3px 8px;display:flex;gap:14px;font-size:11px;color:#222;flex-wrap:wrap}}
+  .toolbar{{background:#f3f1e6;border-bottom:1px solid #aca899;padding:5px 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px}}
+  .tb-btn{{background:#ece9d8;border:1px solid #808080;border-top-color:#fff;border-left-color:#fff;padding:2px 8px;font-weight:700;display:inline-flex;align-items:center;gap:5px}}
+  .tb-chip{{background:#fff;border:1px inset #999;padding:2px 8px;font-family:Consolas,monospace;font-size:11px}}
+  .workspace{{display:grid;grid-template-columns:285px 1fr;gap:4px;padding:4px;background:#808080}}
+  .pane{{background:#ece9d8;border:1px solid #fff;border-right-color:#666;border-bottom-color:#666;display:flex;flex-direction:column;min-width:0}}
+  .pane-hdr{{background:linear-gradient(180deg,#d8d4c4 0%,#bfb9a4 100%);border-bottom:1px solid #808080;padding:3px 7px;font-weight:700;font-size:11px;color:#111;display:flex;justify-content:space-between;align-items:center}}
+  .pane-body{{background:#fff;flex:1;overflow-x:auto}}
+  .nav-body{{background:#f8f7f2;padding:7px 9px;font-size:11px}}
+  .kv{{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dotted #d8d4c4;font-family:Consolas,monospace}}
+  .kv span{{color:#444;font-family:Tahoma,sans-serif}}
+  .toolbox{{margin:0 4px 4px 4px;background:#ece9d8;border:1px solid #fff;border-right-color:#666;border-bottom-color:#666}}
+  .tb-pane{{display:none;background:#fff;overflow-x:auto;min-height:165px}} .tb-pane.active{{display:block}}
+  .mt5-tabs{{background:#d8d4c4;border-top:1px solid #808080;display:flex;gap:2px;padding:3px 6px 0 6px;flex-wrap:wrap}}
+  .mt5-tab{{background:#dcd8c8;border:1px solid #808080;border-bottom:none;padding:4px 12px;cursor:pointer;font-size:11px;font-weight:700;color:#333;border-radius:2px 2px 0 0}}
+  .mt5-tab.active{{background:#fff;color:#0a246a;position:relative;top:1px;padding-bottom:5px}}
   table{{width:100%;border-collapse:collapse;font-size:11px}}
-  th{{background:#ece9d8;border-bottom:1px solid #808080;border-right:1px solid #c0c0c0;padding:4px 6px;text-align:left;font-weight:700;color:#222;white-space:nowrap}}
-  td{{border-bottom:1px solid #e6e6e6;border-right:1px solid #efefef;padding:4px 6px;vertical-align:middle}}
-  tr:nth-child(even) td{{background:#f8f8f5}}
-  .num{{text-align:right;font-family:Consolas,monospace}}
+  th{{background:linear-gradient(180deg,#f5f4ee 0%,#dfdcd0 100%);border-right:1px solid #c5c2b4;border-bottom:1px solid #999;padding:4px 7px;text-align:left;color:#222;font-weight:700;white-space:nowrap}}
+  td{{padding:4px 7px;border-bottom:1px solid #e6e4dc;border-right:1px solid #f0eee6;vertical-align:top}}
+  tr:nth-child(even) td{{background:#f9f8f4}}
+  tr:hover td{{background:#e8f1fb}}
+  .num{{text-align:right;font-family:Consolas,monospace;white-space:nowrap}}
   .muted{{color:#666}}
-  .tag-buy{{background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;padding:0 5px;font-weight:700;font-size:10px}}
-  .tag-sell{{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:0 5px;font-weight:700;font-size:10px}}
-  .tag-flat{{background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;padding:0 5px;font-weight:700;font-size:10px}}
-  .toolbox{{margin:0 6px 6px 6px;border:1px solid #404040;background:#fff}}
-  .tb-pane{{display:none;max-height:420px;overflow:auto}}
-  .tb-pane.active{{display:block}}
-  .mt5-tabs{{background:#d4d0c8;border-top:1px solid #808080;padding:3px 6px 0 6px;display:flex;gap:3px;flex-wrap:wrap}}
-  .mt5-tab{{background:#d4d0c8;border:1px solid #808080;border-bottom:none;padding:4px 12px;cursor:pointer;font-size:11px;font-family:Tahoma,sans-serif;color:#222}}
-  .mt5-tab.active{{background:#fff;font-weight:700;color:#000;position:relative;top:1px;padding-bottom:5px}}
-  .summary-bar{{background:#ece9d8;border-top:1px solid #808080;padding:4px 8px;font-family:Consolas,monospace;font-size:11px;font-weight:700;display:flex;gap:16px;flex-wrap:wrap}}
-  .statusbar{{background:#d4d0c8;border-top:1px solid #808080;padding:3px 10px;font-size:11px;display:flex;justify-content:space-between;color:#222;flex-wrap:wrap;gap:8px}}
-  .sb-cell{{border-left:1px solid #999;padding-left:8px}}
+  .tag-buy{{background:#e6f4ea;color:#007a00;border:1px solid #86c993;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}}
+  .tag-sell{{background:#fde8e8;color:#c00000;border:1px solid #e5989b;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}}
+  .tag-flat{{background:#eeeeee;color:#555;border:1px solid #bbb;padding:1px 5px;font-weight:700;font-size:10px;text-transform:uppercase}}
+  .summary-bar{{background:#ece9d8;border-top:1px solid #999;padding:5px 8px;display:flex;flex-wrap:wrap;gap:14px;font-family:Consolas,monospace;font-size:11px;font-weight:700;color:#111}}
+  .statusbar{{background:#ece9d8;border-top:1px solid #aca899;padding:3px 8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:11px;color:#333}}
+  .sb-cell{{border:1px inset #bbb;padding:1px 7px;background:#f4f3ec}}
   .tf-btn{{background:#dcd8c8;border:1px solid #666;padding:1px 6px;font-size:10px;font-family:Consolas,monospace;font-weight:700;cursor:pointer;color:#111}}
   .tf-btn.active{{background:#000;color:#00ff00;border-color:#00a000}}
   .lwc-shell{{position:relative;background:#000;width:100%}}
   .lwc-hud{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:11px;color:#00ff00;text-shadow:0 0 3px #000}}
   .lwc-hud-sub{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:10px;color:#38bdf8;text-shadow:0 0 3px #000}}
-  .next-dec-chip{{background:#fffbeb;border:1px solid #b45309;padding:2px 7px;font-family:Consolas,monospace;color:#111}}
+  .next-dec-chip{{background:#fffbeb;border:1px solid #b45309;color:#111}}
   .xr-btn{{background:#f3f1e6;border:1px solid #999;border-radius:2px;padding:1px 6px;font-family:Consolas,monospace;font-size:10.5px;font-weight:700;color:#0a246a;cursor:pointer;display:inline-flex;align-items:center;gap:4px}}
   .xr-btn:hover,.xr-btn.open{{background:#e0ecff;border-color:#0a246a}}
   .xr-ico{{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;background:#0a246a;color:#fff;font-family:Georgia,serif;font-style:italic;font-size:9px;font-weight:700;line-height:1}}
@@ -1433,6 +1436,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
   .xr-line{{margin:2px 0;font-family:Consolas,monospace;font-size:10.5px;color:#222}}
   .xr-k{{font-family:Tahoma,sans-serif;font-weight:700;color:#444}}
   .xr-v{{color:#111}}
+  @media(max-width:860px){{.workspace{{grid-template-columns:1fr}}}}
 </style></head><body>
 <div class="mt5-win">
   <div class="win-switcher">
@@ -1441,38 +1445,46 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
     <a class="win-btn active" href="h22.html">Window 2: L8-H22_ZERO_RUIN · Crypto Perps 1H (Hyperliquid Testnet)</a>
   </div>
   <div class="titlebar">
-    <span>MetaTrader 5 — L8-H22_ZERO_RUIN · PERP_6 1H (VWAP + Real OFI + Funding)</span>
-    <span>Updated: {now_trt_str} <span id="ageBadge" style="color:#fde047">(live)</span> · Feed: {src_lbl}</span>
+    <div>▣ L8-H22_ZERO_RUIN — MetaTrader 5 Cloud Paper Terminal (PERP_6 1H)</div>
+    <div style="font-family:Consolas,monospace;font-weight:400;font-size:11px">
+      Türkiye: <b>{now_trt_str}</b> <span id="ageBadge" style="color:#a7f3d0;font-weight:700"></span> · (Feed: {src_lbl})
+    </div>
+  </div>
+  <div class="menubar">
+    <span><u>F</u>ile</span><span><u>V</u>iew</span><span><u>I</u>nsert</span><span><u>C</u>harts</span><span><u>T</u>ools</span><span><u>W</u>indow</span><span><u>H</u>elp</span>
   </div>
   <div class="toolbar">
-    <span class="next-dec-chip" title="H22 evaluates all 6 crypto perpetuals on every 1H UTC candle close (:00) via the :05 autopilot tick (24/7).">⏱ Next 1H Decision: <b id="nextDecCountdown" style="color:#b45309">--m --s</b> <span id="nextDecTarget" class="muted" style="font-size:10px">({next_dec_trt})</span></span>
-    <span><b>Mean zOFI24:</b> <span class="tb-pill" style="color:{'#008000' if mean_z_ofi>=0.8 else ('#c00000' if mean_z_ofi<=-0.8 else '#0f172a')}">{mean_z_ofi:+.3f}</span></span>
-    <span><b>1H Signal Bar:</b> <b>{st.get('last_bar_utc','—')}</b></span>
-    <span><b>Open Perps:</b> <b>{len(st['positions'])} / 6</b> ({gross_lev:.2f}x / 4.00x cap)</span>
-    <span><b>Idle Cash:</b> <b style="color:#008000">${idle_cash_1k:,.2f}</b> (Free Margin: <b>${free_margin_1k:,.0f}</b>)</span>
+    <span class="tb-btn"><span style="color:#00a000">▶</span> Algo Trading: ON</span>
+    <span class="tb-chip next-dec-chip" title="H22 evaluates all 6 crypto perpetuals on every 1H UTC candle close (:00) via the :05 autopilot tick (24/7).">⏱ Next 1H Decision: <b id="nextDecCountdown" style="color:#b45309">--m --s</b> <span id="nextDecTarget" class="muted" style="font-size:10px">({next_dec_trt})</span></span>
+    <span class="tb-chip">Mean zOFI24: <b style="color:{'#008000' if mean_z_ofi>=0.8 else ('#c00000' if mean_z_ofi<=-0.8 else '#0f172a')}">{mean_z_ofi:+.3f}</b></span>
+    <span class="tb-chip">1H Bar: <b>{st.get('last_bar_utc','—')}</b> · Open: <b>{len(st['positions'])}/6</b></span>
+    <span class="tb-chip">Idle Cash: <b style="color:#0a246a">${idle_cash_1k:,.2f}</b> (Free Margin: <b>${free_margin_1k:,.0f}</b>)</span>
     {bin_bar_txt}
   </div>
 
   <div class="workspace">
-    <div>
+    <!-- LEFT SIDEBAR: MT5 Market Watch + Navigator / Account (Unified with TF4) -->
+    <div style="display:flex;flex-direction:column;gap:4px">
       <div class="pane">
-        <div class="pane-hdr"><span>Market Watch: PERP_6 (24/7)</span><span>24h %</span></div>
+        <div class="pane-hdr"><span>Market Watch: {now_trt_str[11:16]} TRT</span><span>6 Symbols</span></div>
         <div class="pane-body">
-          <table><thead><tr><th>Coin</th><th class="num">Price</th><th class="num">24h</th><th>Pos</th></tr></thead>
+          <table><thead><tr><th>Symbol</th><th class="num">Price</th><th class="num">24h %</th><th>Pos</th></tr></thead>
           <tbody>{mw_rows}</tbody></table>
         </div>
       </div>
 
-      <div class="pane" style="margin-top:6px">
+      <div class="pane">
         <div class="pane-hdr"><span>Account &amp; Idle Cash ($1,000 Ledger)</span><span>4x Cap</span></div>
         <div class="nav-body">
           <div class="kv"><span>Balance (Cash)</span><b>${st['cash']:,.2f}</b></div>
           <div class="kv"><span>Equity</span><b style="color:{eq_col}">${st['equity']:,.2f} ({roi:+.2f}%)</b></div>
-          <div class="kv"><span>Idle Cash (Free)</span><b style="color:#008000">${idle_cash_1k:,.2f}</b></div>
-          <div class="kv"><span>Margin Used (25%)</span><b>${used_margin_1k:,.2f}</b></div>
-          <div class="kv"><span>Gross Leverage</span><b>{gross_lev:.2f}x / 4.00x</b></div>
-          <div class="kv"><span>Drawdown / Brake</span><span><b>{dd:.2f}%</b> · {h22_brake_lbl}</span></div>
-          <div class="kv"><span>Total Fees / Funding</span><b>-${st['total_fees']:.2f} / {st['total_funding']:+.2f}</b></div>
+          <div class="kv"><span>Idle Cash (Free)</span><b style="color:#0a246a">${idle_cash_1k:,.2f}</b></div>
+          <div class="kv"><span>Free Buying Power</span><b>${free_margin_1k:,.0f} ({gross_lev:.2f}x / 4.0x)</b></div>
+          <div class="kv"><span>Margin Level</span><b>{margin_lvl_pct:,.0f}%</b></div>
+          <div class="kv"><span>Drawdown / Peak</span><b>{dd:.2f}% / ${st['peak_equity']:,.2f}</b></div>
+          <div class="kv"><span>Brake (-20%→14d)</span>{h22_brake_lbl}</div>
+          <div class="kv"><span>Closed Deals / WR</span><b>{st['total_trades']} ({wr:.1f}%)</b></div>
+          <div class="kv"><span>Fees / 8h Funding</span><b>-${st['total_fees']:.2f} / ${st['total_funding']:+.2f}</b></div>
         </div>
       </div>
 
