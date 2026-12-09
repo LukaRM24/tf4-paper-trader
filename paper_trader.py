@@ -67,8 +67,8 @@ def fetch_yahoo_daily(symbol: str, range_str: str = "2y") -> pd.DataFrame:
     return df[~df.index.duplicated(keep="last")].dropna()
 
 
-def fetch_yahoo_live_quote(symbol: str, fallback_px: float) -> tuple[float, float, float]:
-    """Fetch true live 24/5 (or regular-session) quote + recent 5m high/low for intrabar stops."""
+def fetch_yahoo_live_quote_meta(symbol: str, fallback_px: float) -> tuple[float, float, float, int]:
+    """Fetch true live 24/5 (or regular-session) quote + recent 5m high/low + regularMarketTime."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=5m&range=2d&includePrePost=false"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
@@ -77,6 +77,7 @@ def fetch_yahoo_live_quote(symbol: str, fallback_px: float) -> tuple[float, floa
         res = data["chart"]["result"][0]
         meta = res.get("meta", {})
         rmp = meta.get("regularMarketPrice")
+        rmt = int(meta.get("regularMarketTime") or 0)
         q = res["indicators"]["quote"][0]
         closes = [float(x) for x in q.get("close", []) if x is not None]
         highs = [float(x) for x in q.get("high", [])[-12:] if x is not None]
@@ -84,9 +85,30 @@ def fetch_yahoo_live_quote(symbol: str, fallback_px: float) -> tuple[float, floa
         px = float(rmp) if rmp is not None else (closes[-1] if closes else fallback_px)
         hi = max(highs + [px]) if highs else px
         lo = min(lows + [px]) if lows else px
-        return px, hi, lo
+        return px, hi, lo, rmt
     except Exception:
-        return fallback_px, fallback_px, fallback_px
+        return fallback_px, fallback_px, fallback_px, 0
+
+
+def fetch_yahoo_live_quote(symbol: str, fallback_px: float) -> tuple[float, float, float]:
+    px, hi, lo, _ = fetch_yahoo_live_quote_meta(symbol, fallback_px)
+    return px, hi, lo
+
+
+def _is_us_vix3m_live(now_ny: datetime, vix_ts: int, vix3m_ts: int) -> bool:
+    """True only when US regular options hours (09:30–16:15 NY) are active AND ^VIX/^VIX3M print together."""
+    if now_ny.weekday() >= 5:
+        return False
+    hm = (now_ny.hour, now_ny.minute)
+    if not ((9, 30) <= hm <= (16, 15)):
+        return False
+    if vix_ts <= 0 or vix3m_ts <= 0:
+        return False
+    # Guard against US holidays / stale VIX3M feed: both quotes must be within 20 min of each other & fresh today
+    if abs(vix_ts - vix3m_ts) > 1200:
+        return False
+    v3_ny = datetime.fromtimestamp(vix3m_ts, tz=timezone.utc).astimezone(NY_TZ)
+    return v3_ny.date() == now_ny.date()
 
 
 def load_state() -> dict:
@@ -393,11 +415,11 @@ def append_intraday_csv(ts_trt: str, equity: float, vix_ratio: float):
     df[cols].to_csv(INTRADAY_CSV, index=False)
 
 
-def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i: int, live_px_map: dict = None, live_vix_val: float = None) -> dict:
+def build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i: int, live_px_map: dict = None, live_vix_val: float = None, live_vix3m_val: float = None) -> dict:
     """Compute exact live condition checklist & plain-English justification for all 4 sleeves."""
     live_px_map = live_px_map or {}
     vix_val = float(live_vix_val) if live_vix_val is not None else float(vix_s.iloc[last_i])
-    vix3m_val = float(vix3m_s.iloc[last_i])
+    vix3m_val = float(live_vix3m_val) if live_vix3m_val is not None else float(vix3m_s.iloc[last_i])
     vr = vix_val / vix3m_val
     v20_val = float(vix20_s.iloc[last_i])
     tlt_20d = float(tlt20_s.iloc[last_i])
@@ -1020,6 +1042,18 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
         arm_px = float(st.get("anchor_peak", st["peak_equity"])) * 0.80
         brake_lbl = f"<b style='color:#008000'>1.00x (-20%/+10% @ ${arm_px:,.0f})</b>"
     reg_col = "#c00000" if macro["vix_ratio"] >= 1.0 else ("#b45309" if macro["vix_ratio"] >= 0.90 else "#008000")
+    vix_sess_live = bool(macro.get("vix_session_live", False))
+    vix_gth = macro.get("vix_gth")
+    if vix_sess_live:
+        vix_sess_tag = "<span style='background:#dcfce7;color:#166534;border:1px solid #86efac;padding:0 4px;font-size:9px;font-weight:700;margin-left:4px'>LIVE US</span>"
+        vix_sess_tip = "Live synchronized US options session (^VIX and ^VIX3M both actively printing 09:30–16:15 NY)."
+        gth_note = ""
+    else:
+        vix_sess_tag = "<span style='background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;padding:0 4px;font-size:9px;font-weight:700;margin-left:4px'>US CLOSE · FLAT</span>"
+        gth_str = f" Overnight GTH VIX is {float(vix_gth):.2f} (not mixed with stale VIX3M)." if (vix_gth is not None) else ""
+        vix_sess_tip = f"Held flat at last synchronized US close ({macro['asof_date']}) while ^VIX3M is closed outside 09:30–16:15 NY.{gth_str}"
+        gth_note = (f" <span class='muted' title='Overnight CBOE Global Trading Hours VIX quote (informational only; excluded from VIX/VIX3M while VIX3M is closed)'>(GTH {float(vix_gth):.2f})</span>"
+                    if (vix_gth is not None and abs(float(vix_gth) - float(macro['vix'])) >= 0.05) else "")
     now_utc = datetime.now(timezone.utc)
     tr_now_str = now_utc.astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
     ny_now_str = now_utc.astimezone(NY_TZ).strftime("%H:%M NY")
@@ -1108,8 +1142,8 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
   <div class="toolbar">
     <span class="tb-btn"><span style="color:#00a000">▶</span> Algo Trading: ON</span>
     <span class="tb-chip next-dec-chip" title="Daily TF4 signal &amp; regime evaluation runs after 16:10 NY US market close (autopilot tick @ 16:35 NY Mon–Fri). 24/5 COMEX Gold/Silver stops are checked every 30m.">⏱ Next Decision: <b id="nextDecCountdown" style="color:#b45309">--h --m --s</b> <span class="muted" style="font-size:10px">({next_dec_trt})</span></span>
-    <span class="tb-chip">VIX/VIX3M: <b style="color:{reg_col}">{macro['vix_ratio']:.4f} ({macro['regime']})</b></span>
-    <span class="tb-chip">VIX: <b>{macro['vix']:.2f}</b> · 3M: <b>{macro['vix3m']:.2f}</b> · TLT 20d: <b>{macro['tlt_20d']*100:+.2f}%</b></span>
+    <span class="tb-chip" title="{html_lib.escape(vix_sess_tip)}">VIX/VIX3M: <b style="color:{reg_col}">{macro['vix_ratio']:.4f} ({macro['regime']})</b>{vix_sess_tag}</span>
+    <span class="tb-chip">VIX: <b>{macro['vix']:.2f}</b>{gth_note} · 3M: <b>{macro['vix3m']:.2f}</b> · TLT 20d: <b>{macro['tlt_20d']*100:+.2f}%</b></span>
     <span class="tb-chip">Idle Cash: <b style="color:#0a246a">${idle_cash_1k:,.2f}</b> (Free Margin: <b>${free_margin_1k:,.0f}</b>)</span>
     {alp_tb_badge}
   </div>
@@ -1662,16 +1696,27 @@ def run_paper_step(use_alpaca: bool = False):
     # Live Mark-to-Market Refresh:
     # - GOLD & SILVER use TRUE 24/5 live COMEX futures quotes (GC=F, SI=F) + 24/5 intrabar stop monitoring!
     # - SPX & NSX stay tied to US session ETF quotes (SPY, QQQ).
-    # - VIX uses live global quote vs latest VIX3M.
+    # - VIX/VIX3M only updates live during regular US options hours (09:30–16:15 NY) when BOTH ^VIX and ^VIX3M
+    #   are actively printing together; outside US hours it stays cleanly FLAT at the last synchronized US close
+    #   (preventing fake overnight PANIC spikes caused by live GTH ^VIX divided by yesterday's frozen ^VIX3M!).
     last_i = len(common_idx) - 1
-    vix_live, _, _ = fetch_yahoo_live_quote("^VIX", float(vix_s.iloc[last_i]))
-    vix3m_live = float(vix3m_s.iloc[last_i])
+    vix_close = float(vix_s.iloc[last_i])
+    vix3m_close = float(vix3m_s.iloc[last_i])
+    vix_q, _, _, vix_ts = fetch_yahoo_live_quote_meta("^VIX", vix_close)
+    vix3m_q, _, _, vix3m_ts = fetch_yahoo_live_quote_meta("^VIX3M", vix3m_close)
+    vix_session_live = _is_us_vix3m_live(now_ny, vix_ts, vix3m_ts)
+    if vix_session_live:
+        vix_live, vix3m_live = vix_q, vix3m_q
+    else:
+        vix_live, vix3m_live = vix_close, vix3m_close
     vr_live = vix_live / vix3m_live
     reg_live = "DEEP_CONTANGO" if vr_live < 0.90 else ("HEDGE_STRESS" if vr_live < 1.00 else "PANIC_BACKWARDATION")
     macro_live = {
         "asof_date": common_idx[last_i].strftime("%Y-%m-%d"),
         "vix": vix_live, "vix3m": vix3m_live,
         "vix_ratio": vr_live, "tlt_20d": float(tlt20_s.iloc[last_i]), "regime": reg_live,
+        "vix_session_live": vix_session_live,
+        "vix_gth": vix_q if not vix_session_live else None,
     }
 
     live_px_map = {}
@@ -1771,7 +1816,10 @@ def run_paper_step(use_alpaca: bool = False):
                 alpaca_acct = acct
             print(f"  {msg}")
 
-    live_diag = build_live_justifications(aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i, live_px_map=live_px_map, live_vix_val=vix_live)
+    live_diag = build_live_justifications(
+        aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i,
+        live_px_map=live_px_map, live_vix_val=vix_live, live_vix3m_val=vix3m_live,
+    )
     build_dashboard(st, macro_live, alpaca_summary=alpaca_acct, live_diag=live_diag)
     mode_tag = "DAILY CLOSE SIGNAL" if todo_positions else "24/5 LIVE REFRESH"
     print(f"[{mode_tag}] NY={now_ny.strftime('%H:%M')} | GOLD(GC=F)=${live_px_map['GOLD']:.2f} SILVER(SI=F)=${live_px_map['SILVER']:.2f} | Ledger Eq=${st['equity']:,.2f} | Live VIX/3M={vr_live:.4f} ({reg_live})")
