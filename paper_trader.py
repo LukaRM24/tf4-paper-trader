@@ -18,7 +18,7 @@ import json
 import os
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -117,9 +117,111 @@ def save_state(st: dict):
 
 def append_trade_csv(tr: dict):
     cols = ["trade_id", "asset", "proxy", "side", "entry_date", "exit_date", "entry_px", "exit_px",
-            "qty", "notional", "gross_pnl", "fees", "roll", "net_pnl", "roi_pct", "exit_reason"]
-    exists = os.path.exists(TRADES_CSV)
-    pd.DataFrame([tr])[cols].to_csv(TRADES_CSV, mode="a", header=not exists, index=False)
+            "qty", "notional", "gross_pnl", "fees", "roll", "net_pnl", "roi_pct", "exit_reason", "exit_detail"]
+    tr_out = dict(tr)
+    tr_out.setdefault("exit_detail", "")
+    if os.path.exists(TRADES_CSV):
+        df = pd.read_csv(TRADES_CSV)
+        if "exit_detail" not in df.columns:
+            df["exit_detail"] = ""
+        df = pd.concat([df, pd.DataFrame([tr_out])], ignore_index=True)
+        for c in cols:
+            if c not in df.columns:
+                df[c] = ""
+        df[cols].to_csv(TRADES_CSV, index=False)
+    else:
+        pd.DataFrame([tr_out])[cols].to_csv(TRADES_CSV, index=False)
+
+
+def _explain_tf4_regime_exit(
+    asset: str, prev_side: int, new_side: int, entry_reason: str, new_reason: str,
+    px: float, s50: float, s200: float, m5: float, m20: float, nsx20: float,
+    vr: float, vix_val: float, v20_val: float, tlt_20d: float, regime: str,
+    gross: float, fees_tot: float, roll: float, net: float
+) -> str:
+    prev_lbl = "LONG" if prev_side > 0 else "SHORT"
+    new_lbl = "LONG" if new_side > 0 else ("SHORT" if new_side < 0 else "FLAT")
+    d200_pct = (px / s200 - 1.0) * 100.0 if s200 > 0 else 0.0
+    d50_pct = (px / s50 - 1.0) * 100.0 if s50 > 0 else 0.0
+    causes = []
+    if asset in ("SPX", "NSX"):
+        if prev_side == -1 and new_side == 0:
+            if vr < 0.90:
+                causes.append(f"VIX/3M fell to {vr:.4f} < 0.90 (DEEP_CONTANGO)")
+            else:
+                if px > s200:
+                    causes.append(f"Price reclaimed 200d SMA (${px:.2f} > ${s200:.2f}, {d200_pct:+.2f}%)")
+                if vr < 1.00 and vix_val <= v20_val:
+                    causes.append(f"VIX cooled <= 20d MA ({vix_val:.2f} <= {v20_val:.2f}, {vix_val - v20_val:+.2f})")
+                if asset == "NSX" and tlt_20d >= -0.02:
+                    causes.append(f"TLT 20d recovered to {tlt_20d*100:+.2f}% (>= -2.0% rate-shock gate)")
+        elif prev_side == 1 and new_side == 0:
+            if vr >= 0.90:
+                causes.append(f"VIX/3M = {vr:.4f} ({regime}, out of DEEP_CONTANGO)")
+            if m5 >= -0.020:
+                causes.append(f"5d ret = {m5*100:+.2f}% (no longer < -2.0% flush/spring)")
+        else:
+            causes.append(f"Signal reversed directly to {new_lbl} ({new_reason}) at VIX/3M {vr:.4f} ({regime})")
+    else:
+        if vr < 0.90:
+            causes.append(
+                f"VIX/3M dropped to {vr:.4f} < 0.90 (DEEP_CONTANGO); vs 50d SMA {d50_pct:+.2f}%, 20d {m20*100:+.2f}% vs NSX {nsx20*100:+.2f}%, 5d {m5*100:+.2f}%"
+            )
+        elif vr >= 1.00 and asset == "SILVER":
+            causes.append(f"VIX/3M hit {vr:.4f} >= 1.00 (PANIC_BACKWARDATION -> SILVER flips SHORT)")
+        else:
+            causes.append(f"Regime/signal flipped to {new_lbl} ({new_reason}) at VIX/3M {vr:.4f} ({regime})")
+    cause_txt = "; ".join(causes) if causes else f"Target state changed to {new_lbl} ({new_reason})"
+    if asset in ("SPX", "NSX"):
+        snap = (
+            f"VIX/3M={vr:.4f} ({regime}), VIX={vix_val:.2f} vs 20MA={v20_val:.2f}, "
+            f"Px=${px:.2f} vs 200d=${s200:.2f} ({d200_pct:+.2f}%), 5d={m5*100:+.2f}%, TLT20d={tlt_20d*100:+.2f}%"
+        )
+    else:
+        snap = (
+            f"VIX/3M={vr:.4f} ({regime}), Px=${px:.2f} vs 50d=${s50:.2f} ({d50_pct:+.2f}%), "
+            f"20d={m20*100:+.2f}% vs NSX={nsx20*100:+.2f}%, 5d={m5*100:+.2f}%"
+        )
+    return (
+        f"Flip: {prev_lbl} -> {new_lbl} ({new_reason}) | "
+        f"Cause: {cause_txt} | "
+        f"Entry Setup: {entry_reason} | "
+        f"Close Snapshot: {snap} | "
+        f"P&L: Gross ${gross:+.2f}, Fees -${fees_tot:.2f}, Roll -${roll:.2f}, Net ${net:+.2f}"
+    )
+
+
+def _next_tf4_decision_dt(now_utc: datetime, last_date: str | None) -> tuple[str, str]:
+    now_ny = now_utc.astimezone(NY_TZ)
+    d = now_ny.date()
+    cand = datetime(d.year, d.month, d.day, 16, 35, 0, tzinfo=NY_TZ)
+    already_done_today = bool(last_date and last_date == d.strftime("%Y-%m-%d"))
+    if d.weekday() >= 5 or cand <= now_ny or already_done_today:
+        d = d + timedelta(days=1)
+        while d.weekday() >= 5:
+            d = d + timedelta(days=1)
+        cand = datetime(d.year, d.month, d.day, 16, 35, 0, tzinfo=NY_TZ)
+    cand_utc = cand.astimezone(timezone.utc)
+    cand_trt = cand.astimezone(TR_TZ)
+    return cand_utc.strftime("%Y-%m-%dT%H:%M:%SZ"), cand_trt.strftime("%a %H:%M TRT")
+
+
+def _format_exit_detail_bubble(title: str, detail_str: str, fallback_str: str) -> str:
+    raw = str(detail_str).strip() if (detail_str is not None and str(detail_str).strip() and str(detail_str).strip().lower() != "nan") else fallback_str
+    parts = [p.strip() for p in raw.split("|") if p.strip()]
+    lines_html = ""
+    for p in parts:
+        if ":" in p:
+            k, v = p.split(":", 1)
+            lines_html += f"<div class='xr-line'><span class='xr-k'>{html_lib.escape(k.strip())}:</span> <span class='xr-v'>{html_lib.escape(v.strip())}</span></div>"
+        else:
+            lines_html += f"<div class='xr-line'>{html_lib.escape(p)}</div>"
+    return (
+        f"<div class='xr-bubble'>"
+        f"<div class='xr-hdr'><span>ⓘ Exit Breakdown — <b>{html_lib.escape(title)}</b></span>"
+        f"<button type='button' class='xr-close' onclick='closeExitInfo(this)'>✕</button></div>"
+        f"{lines_html}</div>"
+    )
 
 
 def append_equity_csv(row: dict):
@@ -759,13 +861,25 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
 
     tr_rows = ""
     if len(tr_df) > 0:
-        for _, r in tr_df.tail(40).iloc[::-1].iterrows():
+        for row_idx, (_, r) in enumerate(tr_df.tail(40).iloc[::-1].iterrows()):
             pc = "#008000" if r["net_pnl"] >= 0 else "#c00000"
             sc = "tag-buy" if r["side"] == "LONG" else "tag-sell"
+            xr_raw = str(r.get("exit_reason", "exit"))
+            xr_det = r["exit_detail"] if "exit_detail" in tr_df.columns else ""
+            px_chg = ((float(r["exit_px"]) / max(float(r["entry_px"]), 1e-9)) - 1.0) * 100.0
+            fb_det = (
+                f"Rule: {xr_raw} ({r['side']} {r['asset']} closed {r['entry_date']} -> {r['exit_date']}) | "
+                f"Price Move: ${float(r['entry_px']):.2f} -> ${float(r['exit_px']):.2f} ({px_chg:+.2f}%) | "
+                f"P&L: Gross ${float(r['gross_pnl']):+.2f}, Fees -${float(r['fees']):.2f}, Roll -${float(r['roll']):.2f}, Net ${float(r['net_pnl']):+.2f}"
+            )
+            bubble_html = _format_exit_detail_bubble(f"#{int(r['trade_id'])} {r['asset']} · {xr_raw}", xr_det, fb_det)
+            det_id = f"tf4_xr_{row_idx}"
             tr_rows += (
                 f"<tr><td class='num'>#{int(r['trade_id'])}</td><td><b>{r['asset']}</b></td><td><span class='{sc}'>{r['side'].lower()}</span></td>"
                 f"<td>{r['entry_date']}</td><td>{r['exit_date']}</td><td class='num'>{r['entry_px']:.2f}</td><td class='num'>{r['exit_px']:.2f}</td>"
-                f"<td class='num' style='color:{pc};font-weight:700'>{r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td><td>{r['exit_reason']}</td></tr>"
+                f"<td class='num' style='color:{pc};font-weight:700'>{r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td>"
+                f"<td><button type='button' class='xr-btn' data-target='{det_id}' onclick='toggleExitInfo(this)' title='Click to inspect exact exit numbers'>{html_lib.escape(xr_raw)} <span class='xr-ico'>i</span></button></td></tr>"
+                f"<tr id='{det_id}' class='xr-row'><td colspan='9' class='xr-cell'>{bubble_html}</td></tr>"
             )
     else:
         tr_rows = "<tr><td colspan='9' style='text-align:center;color:#666;padding:12px'>No closed deals in Account History yet — active trades are open in the Trade tab.</td></tr>"
@@ -910,6 +1024,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
     tr_now_str = now_utc.astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
     ny_now_str = now_utc.astimezone(NY_TZ).strftime("%H:%M NY")
     iso_utc = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    next_dec_iso, next_dec_trt = _next_tf4_decision_dt(now_utc, st.get("last_date"))
 
     html = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -958,6 +1073,21 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
   .lwc-shell{{position:relative;background:#000;width:100%}}
   .lwc-hud{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:11px;color:#00ff00;text-shadow:0 0 3px #000}}
   .lwc-hud-sub{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:10px;color:#00e5ff;text-shadow:0 0 3px #000}}
+  .next-dec-chip{{background:#fffbeb;border:1px solid #b45309;color:#111}}
+  .xr-btn{{background:#f3f1e6;border:1px solid #999;border-radius:2px;padding:1px 6px;font-family:Consolas,monospace;font-size:10.5px;font-weight:700;color:#0a246a;cursor:pointer;display:inline-flex;align-items:center;gap:4px}}
+  .xr-btn:hover,.xr-btn.open{{background:#e0ecff;border-color:#0a246a}}
+  .xr-ico{{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;background:#0a246a;color:#fff;font-family:Georgia,serif;font-style:italic;font-size:9px;font-weight:700;line-height:1}}
+  .xr-row{{display:none}}
+  .xr-row.open{{display:table-row}}
+  .xr-cell{{background:#f6f4ec !important;padding:6px 10px 8px 10px !important;border-bottom:1px solid #b8b29e !important}}
+  .xr-bubble{{position:relative;background:#fffef2;border:1px solid #b45309;border-left:4px solid #0a246a;border-radius:3px;padding:7px 10px;box-shadow:0 2px 6px rgba(0,0,0,.12);font-size:11px;line-height:1.45}}
+  .xr-bubble::before{{content:'';position:absolute;top:-6px;right:48px;width:10px;height:10px;background:#fffef2;border-top:1px solid #b45309;border-left:1px solid #b45309;transform:rotate(45deg)}}
+  .xr-hdr{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px dotted #d6ccb2;padding-bottom:4px;margin-bottom:5px;color:#0a246a;font-size:11px}}
+  .xr-close{{background:transparent;border:1px solid #ccc;color:#555;cursor:pointer;font-size:10px;padding:0 5px;border-radius:2px}}
+  .xr-close:hover{{background:#fee2e2;color:#b91c1c;border-color:#fca5a5}}
+  .xr-line{{margin:2px 0;font-family:Consolas,monospace;font-size:10.5px;color:#222}}
+  .xr-k{{font-family:Tahoma,sans-serif;font-weight:700;color:#444}}
+  .xr-v{{color:#111}}
   @media(max-width:860px){{.workspace{{grid-template-columns:1fr}}}}
 </style></head><body>
 <div class="mt5-win">
@@ -977,6 +1107,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
   </div>
   <div class="toolbar">
     <span class="tb-btn"><span style="color:#00a000">▶</span> Algo Trading: ON</span>
+    <span class="tb-chip next-dec-chip" title="Daily TF4 signal &amp; regime evaluation runs after 16:10 NY US market close (autopilot tick @ 16:35 NY Mon–Fri). 24/5 COMEX Gold/Silver stops are checked every 30m.">⏱ Next Decision: <b id="nextDecCountdown" style="color:#b45309">--h --m --s</b> <span class="muted" style="font-size:10px">({next_dec_trt})</span></span>
     <span class="tb-chip">VIX/VIX3M: <b style="color:{reg_col}">{macro['vix_ratio']:.4f} ({macro['regime']})</b></span>
     <span class="tb-chip">VIX: <b>{macro['vix']:.2f}</b> · 3M: <b>{macro['vix3m']:.2f}</b> · TLT 20d: <b>{macro['tlt_20d']*100:+.2f}%</b></span>
     <span class="tb-chip">Idle Cash: <b style="color:#0a246a">${idle_cash_1k:,.2f}</b> (Free Margin: <b>${free_margin_1k:,.0f}</b>)</span>
@@ -1094,7 +1225,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
 
     <div id="tHistory" class="tb-pane">
       <table>
-        <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Open Date</th><th>Close Date</th><th class="num">Open Px</th><th class="num">Close Px</th><th class="num">Profit (ROI)</th><th>Comment</th></tr></thead>
+        <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Open Date</th><th>Close Date</th><th class="num">Open Px</th><th class="num">Close Px</th><th class="num">Profit (ROI)</th><th>Exit Reason <span class="muted" style="font-weight:400">(click)</span></th></tr></thead>
         <tbody>{tr_rows}</tbody>
       </table>
     </div>
@@ -1128,11 +1259,51 @@ function mtTab(id, btn){{
   document.getElementById(id).classList.add('active');
   btn.classList.add('active');
 }}
+function toggleExitInfo(btn){{
+  const id = btn.getAttribute('data-target');
+  const row = document.getElementById(id);
+  if (!row) return;
+  const opening = !row.classList.contains('open');
+  row.classList.toggle('open', opening);
+  btn.classList.toggle('open', opening);
+}}
+function closeExitInfo(btn){{
+  const row = btn.closest('tr.xr-row');
+  if (!row) return;
+  row.classList.remove('open');
+  const trig = document.querySelector(`.xr-btn[data-target="${{row.id}}"]`);
+  if (trig) trig.classList.remove('open');
+}}
 (function(){{
-  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("{iso_utc}")) / 60000));
-  const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
-  const el = document.getElementById("ageBadge");
-  if (el) el.textContent = txt;
+  const updAge = () => {{
+    const mins = Math.max(0, Math.floor((Date.now() - Date.parse("{iso_utc}")) / 60000));
+    const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
+    const el = document.getElementById("ageBadge");
+    if (el) el.textContent = txt;
+  }};
+  updAge();
+  setInterval(updAge, 30000);
+
+  const targetMs = Date.parse("{next_dec_iso}");
+  const cdEl = document.getElementById("nextDecCountdown");
+  const pad = n => String(n).padStart(2, '0');
+  const tickDec = () => {{
+    if (!cdEl || !Number.isFinite(targetMs)) return;
+    const diff = Math.floor((targetMs - Date.now()) / 1000);
+    if (diff > 0) {{
+      const d = Math.floor(diff / 86400);
+      const h = Math.floor((diff % 86400) / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      const s = diff % 60;
+      cdEl.textContent = d > 0 ? `${{d}}d ${{pad(h)}}h ${{pad(m)}}m ${{pad(s)}}s` : (h > 0 ? `${{h}}h ${{pad(m)}}m ${{pad(s)}}s` : `${{m}}m ${{pad(s)}}s`);
+    }} else if (diff > -900) {{
+      cdEl.textContent = "Evaluating close...";
+    }} else {{
+      cdEl.textContent = "Due (refresh)";
+    }}
+  }};
+  tickDec();
+  setInterval(tickDec, 1000);
 }})();
 
 (function(){{
@@ -1338,6 +1509,14 @@ def run_paper_step(use_alpaca: bool = False):
                 st["total_trades"] += 1
                 if net > 0:
                     st["wins"] += 1
+                stop_pct = abs(exit_px / max(pos["entry_px"], 1e-9) - 1.0) * 100.0
+                breach_txt = f"Day Low ${float(bar['l']):.2f} <= Stop ${exit_px:.2f}" if pos["side"] > 0 else f"Day High ${float(bar['h']):.2f} >= Stop ${exit_px:.2f}"
+                stop_det = (
+                    f"Trigger: Daily 3xADR stop breached ({breach_txt}, {stop_pct:.2f}% from entry ${pos['entry_px']:.2f}) | "
+                    f"Entry Setup: {pos.get('reason', '—')} | "
+                    f"Macro: VIX/3M={vr:.4f} ({regime}), VIX={vix_val:.2f} | "
+                    f"P&L: Gross ${gross:+.2f}, Fees -${fees + pos['entry_fee']:.2f}, Roll -${roll_tot:.2f}, Net ${net:+.2f}"
+                )
                 append_trade_csv({
                     "trade_id": st["total_trades"], "asset": asset, "proxy": pos["proxy"],
                     "side": "LONG" if pos["side"] > 0 else "SHORT",
@@ -1347,6 +1526,7 @@ def run_paper_step(use_alpaca: bool = False):
                     "gross_pnl": round(gross, 2), "fees": round(fees + pos["entry_fee"], 2),
                     "roll": round(roll_tot, 2), "net_pnl": round(net, 2),
                     "roi_pct": round((net / pos["notional"]) * 100.0, 2), "exit_reason": "3xADR_stop",
+                    "exit_detail": stop_det,
                 })
                 del st["positions"][asset]
                 all_events.append(f"[{asof_str}] STOP-OUT {asset} @ ${exit_px:.2f} (Net ${net:+.2f})")
@@ -1375,8 +1555,10 @@ def run_paper_step(use_alpaca: bool = False):
             adr = float(np.clip(((df["h"] - df["l"]) / c).rolling(5, min_periods=5).mean().iloc[-1], 0.005, 0.12))
             m5 = float(c.iloc[-1] / c.iloc[-6] - 1.0)
             m20 = float(c.iloc[-1] / c.iloc[-21] - 1.0)
-            gt50 = bool(c.iloc[-1] > c.rolling(50, min_periods=50).mean().iloc[-1])
-            gt200 = bool(c.iloc[-1] > c.rolling(200, min_periods=100).mean().iloc[-1])
+            s50_val = float(c.rolling(50, min_periods=50).mean().iloc[-1])
+            s200_val = float(c.rolling(200, min_periods=100).mean().iloc[-1])
+            gt50 = bool(c.iloc[-1] > s50_val)
+            gt200 = bool(c.iloc[-1] > s200_val)
             st_dist = 3.0 * adr
 
             des = 0
@@ -1425,6 +1607,11 @@ def run_paper_step(use_alpaca: bool = False):
                 st["total_trades"] += 1
                 if net > 0:
                     st["wins"] += 1
+                reg_det = _explain_tf4_regime_exit(
+                    asset, int(pos["side"]), int(des), str(pos.get("reason", "—")), reason,
+                    px, s50_val, s200_val, m5, m20, nsx20, vr, vix_val, v20_val, tlt_20d, regime,
+                    gross, exit_fee + pos["entry_fee"], roll, net,
+                )
                 append_trade_csv({
                     "trade_id": st["total_trades"], "asset": asset, "proxy": pos["proxy"],
                     "side": "LONG" if pos["side"] > 0 else "SHORT",
@@ -1434,6 +1621,7 @@ def run_paper_step(use_alpaca: bool = False):
                     "gross_pnl": round(gross, 2), "fees": round(exit_fee + pos["entry_fee"], 2),
                     "roll": round(roll, 2), "net_pnl": round(net, 2),
                     "roi_pct": round((net / pos["notional"]) * 100.0, 2), "exit_reason": "regime_exit",
+                    "exit_detail": reg_det,
                 })
                 cur_gross_lev -= pos["lev"]
                 del st["positions"][asset]
@@ -1518,6 +1706,14 @@ def run_paper_step(use_alpaca: bool = False):
             st["total_trades"] += 1
             if net > 0:
                 st["wins"] += 1
+            stop_pct = abs(exit_px / max(pos["entry_px"], 1e-9) - 1.0) * 100.0
+            breach_txt = f"24/5 Low ${llo:.2f} <= Stop ${exit_px:.2f}" if pos["side"] > 0 else f"24/5 High ${lhi:.2f} >= Stop ${exit_px:.2f}"
+            stop245_det = (
+                f"Trigger: 24/5 COMEX live stop breached ({breach_txt}, {stop_pct:.2f}% from entry ${pos['entry_px']:.2f}) | "
+                f"Entry Setup: {pos.get('reason', '—')} | "
+                f"Macro: VIX/3M={vr_live:.4f} ({reg_live}), VIX={vix_live:.2f} | "
+                f"P&L: Gross ${gross:+.2f}, Fees -${fees + pos['entry_fee']:.2f}, Roll -${roll_tot:.2f}, Net ${net:+.2f}"
+            )
             append_trade_csv({
                 "trade_id": st["total_trades"], "asset": asset, "proxy": pos["proxy"],
                 "side": "LONG" if pos["side"] > 0 else "SHORT",
@@ -1527,6 +1723,7 @@ def run_paper_step(use_alpaca: bool = False):
                 "gross_pnl": round(gross, 2), "fees": round(fees + pos["entry_fee"], 2),
                 "roll": round(roll_tot, 2), "net_pnl": round(net, 2),
                 "roi_pct": round((net / pos["notional"]) * 100.0, 2), "exit_reason": "24x5_3xADR_stop",
+                "exit_detail": stop245_det,
             })
             del st["positions"][asset]
             all_events.append(f"[{now_str}] 24/5 STOP-OUT {asset} ({YAHOO_SYMBOLS[pos['proxy']]}) @ ${exit_px:.2f} (Net ${net:+.2f})")

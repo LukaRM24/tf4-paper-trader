@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -311,9 +311,95 @@ def save_state(st: dict):
 
 def append_trade_csv(tr: dict):
     cols = ["trade_id", "asset", "side", "entry_utc", "exit_utc", "entry_px", "exit_px",
-            "qty", "notional", "gross_pnl", "fees", "funding", "net_pnl", "roi_pct", "exit_reason"]
-    exists = os.path.exists(TRADES_CSV)
-    pd.DataFrame([tr])[cols].to_csv(TRADES_CSV, mode="a", header=not exists, index=False)
+            "qty", "notional", "gross_pnl", "fees", "funding", "net_pnl", "roi_pct", "exit_reason", "exit_detail"]
+    tr_out = dict(tr)
+    tr_out.setdefault("exit_detail", "")
+    if os.path.exists(TRADES_CSV):
+        df = pd.read_csv(TRADES_CSV)
+        if "exit_detail" not in df.columns:
+            df["exit_detail"] = ""
+        df = pd.concat([df, pd.DataFrame([tr_out])], ignore_index=True)
+        for c in cols:
+            if c not in df.columns:
+                df[c] = ""
+        df[cols].to_csv(TRADES_CSV, index=False)
+    else:
+        pd.DataFrame([tr_out])[cols].to_csv(TRADES_CSV, index=False)
+
+
+def _fmt_px(v: float) -> str:
+    return f"${v:,.2f}" if abs(v) >= 5.0 else f"${v:,.4f}"
+
+
+def _build_h22_exit_detail(
+    asset: str, side: int, reason: str, pos: dict, exit_px: float,
+    h_i: float, l_i: float, c_i: float, gross: float, fees_tot: float, fnd_tot: float, net: float
+) -> str:
+    ent = float(pos["entry_px"])
+    pk = float(pos.get("peak_px", ent))
+    mfe_pct = ((pk / ent - 1.0) if side == 1 else (1.0 - pk / ent)) * 100.0
+    sd_pct = float(pos.get("stop_dist", 0.0)) * 100.0
+    td_pct = float(pos.get("trail_dist", 0.0)) * 100.0
+    ta_pct = float(pos.get("trail_act", 0.0)) * 100.0
+    hrs = int(pos.get("hours_held", 0))
+    if reason == "TRAIL_STOP":
+        breach = f"1H Low {_fmt_px(l_i)} <= Trail Stop {_fmt_px(exit_px)}" if side == 1 else f"1H High {_fmt_px(h_i)} >= Trail Stop {_fmt_px(exit_px)}"
+        trig = (
+            f"Trailing Stop triggered ({breach}) | "
+            f"Peak & Trail: Best peak {_fmt_px(pk)} (MFE {mfe_pct:+.2f}%, armed >= +{ta_pct:.2f}%), trailed 2.5xATR ({td_pct:.2f}%) from peak"
+        )
+    elif reason == "STOP_LOSS":
+        breach = f"1H Low {_fmt_px(l_i)} <= Hard Stop {_fmt_px(exit_px)}" if side == 1 else f"1H High {_fmt_px(h_i)} >= Hard Stop {_fmt_px(exit_px)}"
+        trig = (
+            f"Initial 2.0xATR Hard Stop hit ({breach}, -{sd_pct:.2f}% from entry) | "
+            f"Peak: Best peak {_fmt_px(pk)} (MFE {mfe_pct:+.2f}% vs +{ta_pct:.2f}% needed to arm trail)"
+        )
+    else:
+        trig = (
+            f"7-Day (168h) Max Hold Time Exit at 1H close {_fmt_px(c_i)} | "
+            f"Peak: Best peak {_fmt_px(pk)} (MFE {mfe_pct:+.2f}%), Trail Active={'YES' if pos.get('trail_active') else 'NO'}, Stop was {_fmt_px(float(pos['stop_px']))}"
+        )
+    return (
+        f"Trigger: {trig} | "
+        f"Hold & Entry: {hrs}h / {MAX_HOLD_HOURS}h · Entry {_fmt_px(ent)} -> Exit {_fmt_px(exit_px)} | "
+        f"P&L: Gross ${gross:+.2f}, Fees -${fees_tot:.2f}, Funding ${fnd_tot:+.2f}, Net ${net:+.2f}"
+    )
+
+
+def _next_h22_decision_dt(now_utc: datetime, last_bar_utc: Optional[str]) -> Tuple[str, str]:
+    cand = None
+    if last_bar_utc:
+        try:
+            dt_b = datetime.strptime(str(last_bar_utc).replace(" UTC", "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            # last_bar_utc is HH:59 UTC (closed at HH+1:00 UTC); next unprocessed bar closes at HH+2:00 UTC and executes at HH+2:05 UTC
+            bar_close = dt_b.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+            cand = bar_close + timedelta(hours=1, minutes=5)
+        except Exception:
+            cand = None
+    if cand is None:
+        base_hr = now_utc.replace(minute=5, second=0, microsecond=0)
+        cand = base_hr if base_hr > now_utc else (base_hr + timedelta(hours=1))
+    while cand <= now_utc:
+        cand = cand + timedelta(hours=1)
+    return cand.strftime("%Y-%m-%dT%H:%M:%SZ"), cand.astimezone(TR_TZ).strftime("%H:%M TRT")
+
+
+def _format_exit_detail_bubble(title: str, detail_str: str, fallback_str: str) -> str:
+    raw = str(detail_str).strip() if (detail_str is not None and str(detail_str).strip() and str(detail_str).strip().lower() != "nan") else fallback_str
+    parts = [p.strip() for p in raw.split("|") if p.strip()]
+    lines_html = ""
+    for p in parts:
+        if ":" in p:
+            k, v = p.split(":", 1)
+            lines_html += f"<div class='xr-line'><span class='xr-k'>{html_lib.escape(k.strip())}:</span> <span class='xr-v'>{html_lib.escape(v.strip())}</span></div>"
+        else:
+            lines_html += f"<div class='xr-line'>{html_lib.escape(p)}</div>"
+    return (
+        f"<div class='xr-bubble'>"
+        f"<div class='xr-hdr'><span>ⓘ Exit Breakdown — <b>{html_lib.escape(title)}</b></span>"
+        f"<button type='button' class='xr-close' onclick='closeExitInfo(this)'>✕</button></div>"
+        f"{lines_html}</div>"
+    )
 
 
 def append_equity_csv(row: dict):
@@ -1115,13 +1201,31 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
     # History & Journal
     tr_rows = ""
     if len(tr_df) > 0:
-        for _, r in tr_df.tail(40).iloc[::-1].iterrows():
+        for row_idx, (_, r) in enumerate(tr_df.tail(40).iloc[::-1].iterrows()):
             pc = "#008000" if r["net_pnl"] >= 0 else "#c00000"
             sc = "tag-buy" if r["side"] == "LONG" else "tag-sell"
+            xr_raw = str(r.get("exit_reason", "EXIT"))
+            xr_det = r["exit_detail"] if "exit_detail" in tr_df.columns else ""
+            px_mv = ((float(r["exit_px"]) / max(float(r["entry_px"]), 1e-9)) - 1.0) * 100.0
+            try:
+                t0 = datetime.strptime(str(r["entry_utc"]).replace(" UTC", "").strip(), "%Y-%m-%d %H:%M")
+                t1 = datetime.strptime(str(r["exit_utc"]).replace(" UTC", "").strip(), "%Y-%m-%d %H:%M")
+                hrs_s = f"{int(round((t1 - t0).total_seconds() / 3600.0))}h / {MAX_HOLD_HOURS}h"
+            except Exception:
+                hrs_s = "—"
+            fb_det = (
+                f"Rule: {xr_raw} ({r['side']} {r['asset']} · Held {hrs_s}) | "
+                f"Price Move: {_fmt_px(float(r['entry_px']))} -> {_fmt_px(float(r['exit_px']))} ({px_mv:+.2f}%) | "
+                f"P&L: Gross ${float(r['gross_pnl']):+.2f}, Fees -${float(r['fees']):.2f}, Funding ${float(r['funding']):+.2f}, Net ${float(r['net_pnl']):+.2f}"
+            )
+            bubble_html = _format_exit_detail_bubble(f"#{int(r['trade_id'])} {r['asset']} · {xr_raw}", xr_det, fb_det)
+            det_id = f"h22_xr_{row_idx}"
             tr_rows += (
                 f"<tr><td class='num'>#{int(r['trade_id'])}</td><td><b>{r['asset']}</b></td><td><span class='{sc}'>{r['side'].lower()}</span></td>"
                 f"<td>{r['entry_utc']}</td><td>{r['exit_utc']}</td><td class='num'>{r['entry_px']:.4g}</td><td class='num'>{r['exit_px']:.4g}</td>"
-                f"<td class='num' style='color:{pc};font-weight:700'>{r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td><td>{r['exit_reason']}</td></tr>"
+                f"<td class='num' style='color:{pc};font-weight:700'>{r['net_pnl']:+,.2f} ({r['roi_pct']:+.2f}%)</td>"
+                f"<td><button type='button' class='xr-btn' data-target='{det_id}' onclick='toggleExitInfo(this)' title='Click to inspect exact exit numbers'>{html_lib.escape(xr_raw)} <span class='xr-ico'>i</span></button></td></tr>"
+                f"<tr id='{det_id}' class='xr-row'><td colspan='9' class='xr-cell'>{bubble_html}</td></tr>"
             )
     else:
         tr_rows = "<tr><td colspan='9' style='text-align:center;color:#666;padding:12px'>No closed perp deals yet — open trades appear in the Trade tab.</td></tr>"
@@ -1256,6 +1360,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
     now_utc = datetime.now(timezone.utc)
     now_trt_str = now_utc.astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
     iso_utc = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    next_dec_iso, next_dec_trt = _next_h22_decision_dt(now_utc, st.get("last_bar_utc"))
     roi = (st["equity"] / st["start_capital"] - 1.0) * 100.0
     dd = (st["equity"] / max(st["peak_equity"], 1e-9) - 1.0) * 100.0
     eq_col = "#008000" if roi >= 0 else "#c00000"
@@ -1313,6 +1418,21 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
   .lwc-shell{{position:relative;background:#000;width:100%}}
   .lwc-hud{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:11px;color:#00ff00;text-shadow:0 0 3px #000}}
   .lwc-hud-sub{{position:absolute;top:4px;left:8px;z-index:5;pointer-events:none;font-family:Consolas,monospace;font-size:10px;color:#38bdf8;text-shadow:0 0 3px #000}}
+  .next-dec-chip{{background:#fffbeb;border:1px solid #b45309;padding:2px 7px;font-family:Consolas,monospace;color:#111}}
+  .xr-btn{{background:#f3f1e6;border:1px solid #999;border-radius:2px;padding:1px 6px;font-family:Consolas,monospace;font-size:10.5px;font-weight:700;color:#0a246a;cursor:pointer;display:inline-flex;align-items:center;gap:4px}}
+  .xr-btn:hover,.xr-btn.open{{background:#e0ecff;border-color:#0a246a}}
+  .xr-ico{{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;background:#0a246a;color:#fff;font-family:Georgia,serif;font-style:italic;font-size:9px;font-weight:700;line-height:1}}
+  .xr-row{{display:none}}
+  .xr-row.open{{display:table-row}}
+  .xr-cell{{background:#f6f4ec !important;padding:6px 10px 8px 10px !important;border-bottom:1px solid #b8b29e !important}}
+  .xr-bubble{{position:relative;background:#fffef2;border:1px solid #b45309;border-left:4px solid #0a246a;border-radius:3px;padding:7px 10px;box-shadow:0 2px 6px rgba(0,0,0,.12);font-size:11px;line-height:1.45}}
+  .xr-bubble::before{{content:'';position:absolute;top:-6px;right:48px;width:10px;height:10px;background:#fffef2;border-top:1px solid #b45309;border-left:1px solid #b45309;transform:rotate(45deg)}}
+  .xr-hdr{{display:flex;justify-content:space-between;align-items:center;border-bottom:1px dotted #d6ccb2;padding-bottom:4px;margin-bottom:5px;color:#0a246a;font-size:11px}}
+  .xr-close{{background:transparent;border:1px solid #ccc;color:#555;cursor:pointer;font-size:10px;padding:0 5px;border-radius:2px}}
+  .xr-close:hover{{background:#fee2e2;color:#b91c1c;border-color:#fca5a5}}
+  .xr-line{{margin:2px 0;font-family:Consolas,monospace;font-size:10.5px;color:#222}}
+  .xr-k{{font-family:Tahoma,sans-serif;font-weight:700;color:#444}}
+  .xr-v{{color:#111}}
 </style></head><body>
 <div class="mt5-win">
   <div class="win-switcher">
@@ -1325,6 +1445,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
     <span>Updated: {now_trt_str} <span id="ageBadge" style="color:#fde047">(live)</span> · Feed: {src_lbl}</span>
   </div>
   <div class="toolbar">
+    <span class="next-dec-chip" title="H22 evaluates all 6 crypto perpetuals on every 1H UTC candle close (:00) via the :05 autopilot tick (24/7).">⏱ Next 1H Decision: <b id="nextDecCountdown" style="color:#b45309">--m --s</b> <span id="nextDecTarget" class="muted" style="font-size:10px">({next_dec_trt})</span></span>
     <span><b>Mean zOFI24:</b> <span class="tb-pill" style="color:{'#008000' if mean_z_ofi>=0.8 else ('#c00000' if mean_z_ofi<=-0.8 else '#0f172a')}">{mean_z_ofi:+.3f}</span></span>
     <span><b>1H Signal Bar:</b> <b>{st.get('last_bar_utc','—')}</b></span>
     <span><b>Open Perps:</b> <b>{len(st['positions'])} / 6</b> ({gross_lev:.2f}x / 4.00x cap)</span>
@@ -1430,7 +1551,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
 
     <div id="tHistory" class="tb-pane">
       <table>
-        <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Entry UTC</th><th>Exit UTC</th><th class="num">Entry Px</th><th class="num">Exit Px</th><th class="num">Profit (ROI)</th><th>Reason</th></tr></thead>
+        <thead><tr><th class="num">Deal</th><th>Symbol</th><th>Type</th><th>Entry UTC</th><th>Exit UTC</th><th class="num">Entry Px</th><th class="num">Exit Px</th><th class="num">Profit (ROI)</th><th>Exit Reason <span class="muted" style="font-weight:400">(click)</span></th></tr></thead>
         <tbody>{tr_rows}</tbody>
       </table>
     </div>
@@ -1464,11 +1585,57 @@ function mtTab(id, btn){{
   document.getElementById(id).classList.add('active');
   btn.classList.add('active');
 }}
+function toggleExitInfo(btn){{
+  const id = btn.getAttribute('data-target');
+  const row = document.getElementById(id);
+  if (!row) return;
+  const opening = !row.classList.contains('open');
+  row.classList.toggle('open', opening);
+  btn.classList.toggle('open', opening);
+}}
+function closeExitInfo(btn){{
+  const row = btn.closest('tr.xr-row');
+  if (!row) return;
+  row.classList.remove('open');
+  const trig = document.querySelector(`.xr-btn[data-target="${{row.id}}"]`);
+  if (trig) trig.classList.remove('open');
+}}
 (function(){{
-  const mins = Math.max(0, Math.floor((Date.now() - Date.parse("{iso_utc}")) / 60000));
-  const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
-  const el = document.getElementById("ageBadge");
-  if (el) el.textContent = txt;
+  const updAge = () => {{
+    const mins = Math.max(0, Math.floor((Date.now() - Date.parse("{iso_utc}")) / 60000));
+    const txt = mins < 60 ? `(${{mins}}m ago)` : `(${{Math.floor(mins/60)}}h ${{mins%60}}m ago)`;
+    const el = document.getElementById("ageBadge");
+    if (el) el.textContent = txt;
+  }};
+  updAge();
+  setInterval(updAge, 30000);
+
+  let targetMs = Date.parse("{next_dec_iso}");
+  const cdEl = document.getElementById("nextDecCountdown");
+  const tgtEl = document.getElementById("nextDecTarget");
+  const pad = n => String(n).padStart(2, '0');
+  const fmtTrt = (ms) => {{
+    const d = new Date(ms + 3 * 3600 * 1000);
+    return `(${{pad(d.getUTCHours())}}:${{pad(d.getUTCMinutes())}} TRT)`;
+  }};
+  const tickDec = () => {{
+    if (!cdEl || !Number.isFinite(targetMs)) return;
+    while (Date.now() - targetMs > 180000) {{
+      targetMs += 3600 * 1000;
+      if (tgtEl) tgtEl.textContent = fmtTrt(targetMs);
+    }}
+    const diff = Math.floor((targetMs - Date.now()) / 1000);
+    if (diff > 0) {{
+      const h = Math.floor(diff / 3600);
+      const m = Math.floor((diff % 3600) / 60);
+      const s = diff % 60;
+      cdEl.textContent = h > 0 ? `${{h}}h ${{pad(m)}}m ${{pad(s)}}s` : `${{pad(m)}}m ${{pad(s)}}s`;
+    }} else {{
+      cdEl.textContent = "Evaluating 1H bar...";
+    }}
+  }};
+  tickDec();
+  setInterval(tickDec, 1000);
 }})();
 
 (function(){{
@@ -1654,6 +1821,10 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
                 st["total_trades"] += 1
                 if net > 0:
                     st["wins"] += 1
+                exit_det = _build_h22_exit_detail(
+                    a, side, reason, pos, exit_px, h_i, l_i, c_i,
+                    gross, exit_fee + float(pos["entry_fee"]), fnd_tot, net,
+                )
                 append_trade_csv({
                     "trade_id": st["total_trades"], "asset": a,
                     "side": "LONG" if side == 1 else "SHORT",
@@ -1663,6 +1834,7 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
                     "gross_pnl": round(gross, 2), "fees": round(exit_fee + pos["entry_fee"], 2),
                     "funding": round(fnd_tot, 2), "net_pnl": round(net, 2),
                     "roi_pct": round(net / max(pos["notional"], 1e-9) * 100.0, 2), "exit_reason": reason,
+                    "exit_detail": exit_det,
                 })
                 del st["positions"][a]
                 all_events.append(f"[{bar_utc_str}] {reason} {a} @ ${exit_px:.4g} (Net ${net:+.2f})")
