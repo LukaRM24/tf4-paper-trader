@@ -1,19 +1,19 @@
 {
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
-  "cash": 1153.9891792936467,
-  "equity": 1144.760812862264,
+  "cash": 1154.030340701296,
+  "equity": 1144.4513734900277,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499143,
-  "last_bar_utc": "2026-12-10 15:59 UTC",
+  "last_bucket": 499144,
+  "last_bar_utc": "2026-12-10 16:59 UTC",
   "positions": {
     "SOLUSDT": {
       "side": -1,
       "entry_utc": "2026-12-07 18:59 UTC",
       "entry_px": 59.66,
-      "last_px": 59.22,
+      "last_px": 59.31,
       "peak_px": 58.58,
-      "last_upnl": 1.4902431499425226,
+      "last_upnl": 1.1854206874542663,
       "stop_px": 69.32110993172677,
       "trail_act_px": 53.86333404096393,
       "stop_dist": 0.1619361369716188,
@@ -24,16 +24,16 @@
       "notional": 202.06342346720763,
       "lev": 0.1729076691813843,
       "entry_fee": 0.1111348829069642,
-      "funding_accrued": 0.10695823194389703,
-      "hours_held": 69
+      "funding_accrued": 0.12716457429061778,
+      "hours_held": 70
     },
     "DOGEUSDT": {
       "side": -1,
       "entry_utc": "2026-12-08 00:59 UTC",
       "entry_px": 0.04833,
-      "last_px": 0.04796,
+      "last_px": 0.04806,
       "peak_px": 0.04755,
-      "last_upnl": 1.62485491913076,
+      "last_upnl": 1.1857049409873237,
       "stop_px": 0.05580869363624135,
       "trail_act_px": 0.04384278381825519,
       "stop_dist": 0.15474226435425925,
@@ -44,16 +44,16 @@
       "notional": 212.2411844367314,
       "lev": 0.18094604028733993,
       "entry_fee": 0.12734471066203884,
-      "funding_accrued": -0.0028015836345648554,
-      "hours_held": 63
+      "funding_accrued": 0.018422534809108285,
+      "hours_held": 64
     },
     "BTCUSDT": {
       "side": -1,
       "entry_utc": "2026-12-08 14:59 UTC",
       "entry_px": 46694.41,
-      "last_px": 47611.83,
+      "last_px": 47685.7,
       "peak_px": 46191.05,
-      "last_upnl": -4.473117443825725,
+      "last_upnl": -4.833289650203813,
       "stop_px": 53432.431350425366,
       "trail_act_px": 42651.59718974479,
       "stop_dist": 0.1443003852158184,
@@ -64,16 +64,16 @@
       "notional": 227.67061967272434,
       "lev": 0.19403967604190847,
       "entry_fee": 0.10245177885272595,
-      "funding_accrued": 0.008262166787923166,
-      "hours_held": 49
+      "funding_accrued": 0.0310292287551956,
+      "hours_held": 50
     },
     "XRPUSDT": {
       "side": 1,
       "entry_utc": "2026-12-09 15:59 UTC",
       "entry_px": 0.8254,
-      "last_px": 0.7972,
+      "last_px": 0.7999,
       "peak_px": 0.8264,
-      "last_upnl": -7.870347056630222,
+      "last_upnl": -7.116803189506042,
       "stop_px": 0.713452674125815,
       "trail_act_px": 0.892568395524511,
       "stop_dist": 0.13562796931691906,
@@ -84,15 +84,15 @@
       "notional": 230.36115108307038,
       "lev": 0.20644709303707837,
       "entry_fee": 0.1266986330956887,
-      "funding_accrued": 0.020370836590275908,
-      "hours_held": 24
+      "funding_accrued": -0.002665278518031132,
+      "hours_held": 25
     }
   },
   "total_trades": 7,
   "wins": 4,
   "realized_pnl": 154.32401964747717,
   "total_fees": 2.8751577294220723,
-  "total_funding": 0.6255309396290092,
+  "total_funding": 0.6666923472783685,
   "history_events": [
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 {\n   error:The Amazon CloudFront distribution is configured to block access from your country.\n}",
