@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 998.9083915591774,
-  "equity": 1035.677152916267,
+  "equity": 1034.5841582704797,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-10",
   "cur_state": {
@@ -17,8 +17,8 @@
       "side": 1,
       "entry_date": "2026-11-30",
       "entry_px": 3665.800048828125,
-      "last_px": 3743.8,
-      "last_upnl": 21.325419473966623,
+      "last_px": 3743.2,
+      "last_upnl": 21.16137768301482,
       "stop_px": 3428.055753464502,
       "qty": 0.27340298491950893,
       "notional": 1002.240675467691,
@@ -32,8 +32,8 @@
       "side": 1,
       "entry_date": "2026-12-10",
       "entry_px": 703.5,
-      "last_px": 706.25,
-      "last_upnl": 4.752416769363638,
+      "last_px": 705.36,
+      "last_upnl": 3.2143618876423385,
       "stop_px": 668.3757528383147,
       "qty": 1.7281515524958682,
       "notional": 1215.7546171808433,
@@ -47,8 +47,8 @@
       "side": 1,
       "entry_date": "2026-12-10",
       "entry_px": 632.5999755859375,
-      "last_px": 640.04,
-      "last_upnl": 11.401847082057632,
+      "last_px": 640.57,
+      "last_upnl": 12.214072770735433,
       "stop_px": 592.9915117713855,
       "qty": 1.5325012993918257,
       "notional": 969.4602845806864,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-10",
       "entry_px": 43.630001068115234,
-      "last_px": 43.7,
-      "last_upnl": -0.7109219682982455,
+      "last_px": 43.72,
+      "last_upnl": -0.9140456300902331,
       "stop_px": 49.108603273615586,
       "qty": 10.156183089601397,
       "notional": 443.1142790472828,
@@ -93,46 +93,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-11 23:35 TRT",
-    "equity": 100533.68,
+    "updated_trt": "2026-12-12 00:05 TRT",
+    "equity": 100531.53,
     "last_equity": 100401.73,
-    "buying_power": 379441.7,
+    "buying_power": 379433.58,
     "positions": {
       "GLD": {
         "qty": 15,
         "side": "LONG",
         "avg_entry": 340.3152,
-        "px": 340.85,
-        "mkt_val": 5112.75,
-        "upnl": 8.02,
-        "upnl_pct": 0.16
+        "px": 340.8416,
+        "mkt_val": 5112.62,
+        "upnl": 7.9,
+        "upnl_pct": 0.15
       },
       "QQQ": {
         "qty": 8,
         "side": "LONG",
         "avg_entry": 634.6187,
-        "px": 640.06,
-        "mkt_val": 5120.48,
-        "upnl": 43.53,
-        "upnl_pct": 0.86
+        "px": 640.3236,
+        "mkt_val": 5122.59,
+        "upnl": 45.64,
+        "upnl_pct": 0.9
       },
       "SLV": {
         "qty": -59,
         "side": "SHORT",
         "avg_entry": 39.09,
-        "px": 39.345,
-        "mkt_val": 2321.36,
-        "upnl": -15.04,
-        "upnl_pct": -0.65
+        "px": 39.36,
+        "mkt_val": 2322.24,
+        "upnl": -15.93,
+        "upnl_pct": -0.69
       },
       "SPY": {
         "qty": 9,
         "side": "LONG",
         "avg_entry": 703.78,
-        "px": 706.25,
-        "mkt_val": 6356.25,
-        "upnl": 22.23,
-        "upnl_pct": 0.35
+        "px": 705.86,
+        "mkt_val": 6352.74,
+        "upnl": 18.72,
+        "upnl_pct": 0.3
       }
     },
     "stops": {
@@ -140,19 +140,19 @@
         "qty": 59,
         "side": "buy",
         "stop_px": 44.2,
-        "status": "new"
+        "status": "accepted"
       },
       "QQQ": {
         "qty": 8,
         "side": "sell",
         "stop_px": 592.99,
-        "status": "new"
+        "status": "accepted"
       },
       "SPY": {
         "qty": 9,
         "side": "sell",
         "stop_px": 668.38,
-        "status": "new"
+        "status": "accepted"
       },
       "GLD": {
         "qty": 15,
@@ -163,10 +163,10 @@
     },
     "pending_orders": {},
     "sync_msgs": {
-      "SPX": "Alpaca SPY: Holding 9 sh \u00b7 GTC Stop LIVE @ $668.38",
-      "NSX": "Alpaca QQQ: Holding 8 sh \u00b7 GTC Stop LIVE @ $592.99",
+      "SPX": "Alpaca SPY: Holding 9 sh \u00b7 Armed GTC Stop @ $668.38 (HTTP 200)",
+      "NSX": "Alpaca QQQ: Holding 8 sh \u00b7 Armed GTC Stop @ $592.99 (HTTP 200)",
       "GOLD": "Alpaca GLD: Holding 15 sh \u00b7 GTC Stop LIVE @ $310.61",
-      "SILVER": "Alpaca SLV: Holding -59 sh \u00b7 GTC Stop LIVE @ $44.20"
+      "SILVER": "Alpaca SLV: Holding -59 sh \u00b7 Armed GTC Stop @ $44.20 (HTTP 200)"
     }
   }
 }
