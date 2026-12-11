@@ -377,6 +377,67 @@ def sync_alpaca_paper(asset: str, side_int: int, target_lev: float, px_now: floa
     return f"Alpaca {sym} {side_str.upper()} {abs(delta)} sh -> {target_qty} sh @ {alp_lev:.2f}x ($10k base): HTTP {code}{stop_note}", ac_data
 
 
+def fetch_alpaca_snapshot(sync_msgs: dict, ac_data: dict) -> dict:
+    """Fetch read-only live Alpaca positions & open GTC stop orders for dashboard/state persistence."""
+    ts_trt = datetime.now(timezone.utc).astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT")
+    snap = {
+        "updated_trt": ts_trt,
+        "equity": float(ac_data.get("equity", 0.0)),
+        "last_equity": float(ac_data.get("last_equity", ac_data.get("equity", 0.0))),
+        "buying_power": float(ac_data.get("buying_power", 0.0)),
+        "positions": {},
+        "stops": {},
+        "pending_orders": {},
+        "sync_msgs": dict(sync_msgs),
+    }
+    p_code, p_list = alpaca_req("GET", "/positions")
+    if p_code == 200 and isinstance(p_list, list):
+        for p in p_list:
+            sym = str(p.get("symbol", "")).upper()
+            if sym not in ("SPY", "QQQ", "GLD", "SLV"):
+                continue
+            q_abs = int(round(abs(float(p.get("qty", 0.0)))))
+            is_short = str(p.get("side", "")).lower() == "short"
+            snap["positions"][sym] = {
+                "qty": -q_abs if is_short else q_abs,
+                "side": "SHORT" if is_short else "LONG",
+                "avg_entry": round(float(p.get("avg_entry_price", 0.0)), 4),
+                "px": round(float(p.get("current_price", 0.0)), 4),
+                "mkt_val": round(abs(float(p.get("market_value", 0.0))), 2),
+                "upnl": round(float(p.get("unrealized_pl", 0.0)), 2),
+                "upnl_pct": round(float(p.get("unrealized_plpc", 0.0)) * 100.0, 2),
+            }
+    o_code, o_list = alpaca_req("GET", "/orders?status=open&nested=true")
+    if o_code == 200 and isinstance(o_list, list):
+        def _record_order(od):
+            sym = str(od.get("symbol", "")).upper()
+            if sym not in ("SPY", "QQQ", "GLD", "SLV"):
+                return
+            otype = str(od.get("type", "")).lower()
+            status = str(od.get("status", "")).lower()
+            if otype == "stop" and od.get("stop_price") is not None:
+                snap["stops"][sym] = {
+                    "qty": int(round(abs(float(od.get("qty", 0.0) or 0.0)))),
+                    "side": str(od.get("side", "")).lower(),
+                    "stop_px": round(float(od.get("stop_price", 0.0)), 2),
+                    "status": status,
+                }
+            elif otype in ("market", "limit"):
+                snap["pending_orders"].setdefault(sym, []).append({
+                    "type": otype,
+                    "side": str(od.get("side", "")).lower(),
+                    "qty": int(round(abs(float(od.get("qty", 0.0) or 0.0)))),
+                    "status": status,
+                })
+            for leg in (od.get("legs") or []):
+                if isinstance(leg, dict):
+                    _record_order(leg)
+        for od in o_list:
+            if isinstance(od, dict):
+                _record_order(od)
+    return snap
+
+
 def send_discord_alert(msg: str):
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url:
@@ -620,7 +681,7 @@ def _update_tf4_brake(st: dict, eq: float, ts_lbl: str, events: list) -> float:
     return 0.55 if brake_on else 1.00
 
 
-def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_diag: dict = None):
+def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_diag: dict = None, alpaca_mirror: dict = None):
     eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
     intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
     tr_df = pd.read_csv(TRADES_CSV) if os.path.exists(TRADES_CSV) else pd.DataFrame()
@@ -1014,21 +1075,96 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
             f"</svg>"
         )
 
-    # --- Alpaca Broker Summary (Navigator Box + Toolbar Badge) ---
+    # --- Alpaca Broker Summary (Navigator Box + Per-Ticker Positions & GTC Stops + Toolbar Badge) ---
     alp_nav_html = "<div class='muted' style='padding:4px 0'>Not connected (Ledger mode)</div>"
     alp_tb_badge = ""
-    if alpaca_summary and alpaca_summary.get("equity"):
-        aeq = float(alpaca_summary["equity"])
-        alast = float(alpaca_summary.get("last_equity", aeq))
+    alp_hdr_tag = "OFFLINE"
+    mirror = alpaca_mirror if isinstance(alpaca_mirror, dict) else st.get("alpaca_mirror")
+    acct_src = alpaca_summary if (alpaca_summary and alpaca_summary.get("equity")) else (mirror if (mirror and mirror.get("equity")) else None)
+    if acct_src and acct_src.get("equity"):
+        aeq = float(acct_src["equity"])
+        alast = float(acct_src.get("last_equity", aeq))
         dpnl = aeq - alast
         dpct = (dpnl / alast * 100.0) if alast > 0 else 0.0
         dc = "#008000" if dpnl >= 0 else "#c00000"
-        bp = float(alpaca_summary.get("buying_power", 0.0))
+        bp = float(acct_src.get("buying_power", 0.0))
+        is_live_alp = bool(alpaca_summary and alpaca_summary.get("equity"))
+        upd_short = str((mirror or {}).get("updated_trt", ""))[11:16]
+        alp_hdr_tag = f"LIVE · {upd_short}" if (is_live_alp and upd_short) else ("LIVE" if is_live_alp else (f"SYNC {upd_short}" if upd_short else "CACHED"))
+
+        # Compact per-ticker Alpaca positions & server-side GTC stops table
+        alp_pos_map = (mirror or {}).get("positions", {}) if isinstance(mirror, dict) else {}
+        alp_stp_map = (mirror or {}).get("stops", {}) if isinstance(mirror, dict) else {}
+        alp_pnd_map = (mirror or {}).get("pending_orders", {}) if isinstance(mirror, dict) else {}
+        alp_msg_map = (mirror or {}).get("sync_msgs", {}) if isinstance(mirror, dict) else {}
+
+        alp_rows = ""
+        sym_to_asset = {"GLD": "GOLD", "SLV": "SILVER", "SPY": "SPX", "QQQ": "NSX"}
+        for sym in ("GLD", "SLV", "SPY", "QQQ"):
+            pos_a = alp_pos_map.get(sym)
+            stp_a = alp_stp_map.get(sym)
+            pnd_a = alp_pnd_map.get(sym) or []
+            smsg = alp_msg_map.get(sym_to_asset[sym], "")
+            if pos_a and pos_a.get("qty", 0) != 0:
+                q_s = int(pos_a["qty"])
+                side_b = "<span class='b-buy' style='padding:0 3px;font-size:9px'>L</span>" if q_s > 0 else "<span class='b-sell' style='padding:0 3px;font-size:9px'>S</span>"
+                mv_k = float(pos_a.get("mkt_val", 0.0))
+                up = float(pos_a.get("upnl", 0.0))
+                uc = "#008000" if up >= 0 else "#c00000"
+                sh_txt = f"{q_s:+d} <span class='muted' style='font-size:9.5px'>(${mv_k/1000:.1f}k)</span>"
+                up_txt = f"<b style='color:{uc}'>${up:+,.2f}</b>"
+                if stp_a and float(stp_a.get("stop_px", 0.0)) > 0:
+                    st_lbl = "held" if stp_a.get("status") == "held" else "GTC"
+                    sl_txt = f"<span style='color:#008000;font-weight:700' title='Server-side {st_lbl} Stop ({stp_a.get('qty',0)} sh {stp_a.get('side','')})'>${float(stp_a['stop_px']):.2f}</span>"
+                elif pnd_a:
+                    sl_txt = "<span style='color:#b45309;font-weight:700'>QUEUED</span>"
+                else:
+                    sl_txt = "<span style='color:#c00000;font-weight:700'>NONE!</span>"
+                tip = f"{sym}: {pos_a['side']} {abs(q_s)} sh @ ${float(pos_a.get('avg_entry',0)):.2f} -> ${float(pos_a.get('px',0)):.2f} (Mkt ${mv_k:,.0f}, {float(pos_a.get('upnl_pct',0)):+.2f}%)"
+                if smsg:
+                    tip += f" | {smsg}"
+            elif pnd_a:
+                o0 = pnd_a[0]
+                side_b = "<span class='b-buy' style='padding:0 3px;font-size:9px'>Q</span>" if o0.get("side") == "buy" else "<span class='b-sell' style='padding:0 3px;font-size:9px'>Q</span>"
+                sh_txt = f"<span style='color:#b45309;font-weight:700'>{o0.get('side','').upper()} {o0.get('qty',0)}</span>"
+                up_txt = "<span class='muted'>open</span>"
+                sl_txt = (f"<span style='color:#b45309;font-weight:700'>${float(stp_a['stop_px']):.2f}</span>"
+                          if (stp_a and float(stp_a.get("stop_px", 0.0)) > 0) else "<span class='muted'>pending</span>")
+                tip = f"{sym}: Queued {o0.get('side','').upper()} {o0.get('qty',0)} sh ({o0.get('status','')})" + (f" | {smsg}" if smsg else "")
+            else:
+                side_b = "<span class='b-flat' style='padding:0 3px;font-size:9px'>—</span>"
+                sh_txt = "<span class='muted'>0 sh</span>"
+                up_txt = "<span class='muted'>—</span>"
+                sl_txt = "<span class='muted'>—</span>"
+                tip = f"{sym}: Flat (0 sh)" + (f" | {smsg}" if smsg else "")
+            alp_rows += (
+                f"<tr title=\"{html_lib.escape(tip)}\">"
+                f"<td><b>{sym}</b> {side_b}</td>"
+                f"<td class='num'>{sh_txt}</td>"
+                f"<td class='num'>{up_txt}</td>"
+                f"<td class='num'>{sl_txt}</td>"
+                f"</tr>"
+            )
+
+        alp_tbl_html = ""
+        if mirror and (alp_pos_map or alp_pnd_map or alp_msg_map):
+            alp_tbl_html = (
+                "<div style='margin-top:6px;border-top:1px solid #d4d0c8;padding-top:4px'>"
+                "<div style='display:flex;justify-content:space-between;font-size:10px;color:#444;margin-bottom:3px'>"
+                "<b>Mirror Positions &amp; GTC Stops</b><span class='muted'>hover row</span></div>"
+                "<table style='font-size:10.5px'><thead><tr>"
+                "<th>ETF</th><th class='num'>Qty</th><th class='num'>uPnL</th><th class='num'>GTC SL</th>"
+                "</tr></thead><tbody>" + alp_rows + "</tbody></table></div>"
+            )
+        else:
+            alp_tbl_html = "<div class='muted' style='margin-top:5px;border-top:1px solid #d4d0c8;padding-top:4px;font-size:10px'>Per-ticker positions populate on next cloud Alpaca sync.</div>"
+
         alp_nav_html = (
             f"<div class='kv'><span>Alpaca Equity</span><b>${aeq:,.2f}</b></div>"
             f"<div class='kv'><span>Today P&amp;L</span><b style='color:{dc}'>${dpnl:+,.2f} ({dpct:+.2f}%)</b></div>"
             f"<div class='kv'><span>Buying Power</span><b>${bp:,.2f}</b></div>"
             f"<div class='kv'><span>Sizing Cap</span><b>$10,000 Base (GTC Stops ON)</b></div>"
+            f"{alp_tbl_html}"
         )
         alp_tb_badge = f"<span class='tb-chip'>Alpaca: <b>${aeq:,.2f}</b> (<span style='color:{dc}'>{dpnl:+,.2f}</span>)</span>"
 
@@ -1173,7 +1309,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
         </div>
       </div>
       <div class="pane">
-        <div class="pane-hdr"><span>Broker Mirror: Alpaca Paper</span><span>LIVE</span></div>
+        <div class="pane-hdr"><span>Broker Mirror: Alpaca Paper</span><span>{alp_hdr_tag}</span></div>
         <div class="nav-body">{alp_nav_html}</div>
       </div>
     </div>
@@ -1792,10 +1928,12 @@ def run_paper_step(use_alpaca: bool = False):
 
     # Reconcile Alpaca Paper positions (US ETF mirror: SPY, QQQ, GLD, SLV) + live server-side GTC 3xADR stop orders!
     alpaca_acct = None
+    alpaca_mirror = st.get("alpaca_mirror")
     if use_alpaca:
         print("Reconciling live positions & GTC server-side stops with Alpaca Paper API...")
         tot_lev = sum(p["lev"] for p in st["positions"].values())
         alp_scale = (1.85 / tot_lev) if tot_lev > 1.85 else 1.0
+        alpaca_sync_msgs = {}
         for asset in ("SPX", "NSX", "GOLD", "SILVER"):
             alp_sym = ALPACA_PROXY[asset]
             alp_px = float(feeds[alp_sym]["c"].iloc[-1])
@@ -1813,15 +1951,20 @@ def run_paper_step(use_alpaca: bool = False):
                 msg, acct = sync_alpaca_paper(asset, p["side"], p["lev"] * alp_scale, alp_px, alp_stop, st["equity"])
             else:
                 msg, acct = sync_alpaca_paper(asset, 0, 0.0, alp_px, 0.0, st["equity"])
+            alpaca_sync_msgs[asset] = msg
             if acct is not None:
                 alpaca_acct = acct
             print(f"  {msg}")
+        if alpaca_acct is not None:
+            alpaca_mirror = fetch_alpaca_snapshot(alpaca_sync_msgs, alpaca_acct)
+            st["alpaca_mirror"] = alpaca_mirror
+            save_state(st)
 
     live_diag = build_live_justifications(
         aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i,
         live_px_map=live_px_map, live_vix_val=vix_live, live_vix3m_val=vix3m_live,
     )
-    build_dashboard(st, macro_live, alpaca_summary=alpaca_acct, live_diag=live_diag)
+    build_dashboard(st, macro_live, alpaca_summary=alpaca_acct, live_diag=live_diag, alpaca_mirror=alpaca_mirror)
     mode_tag = "DAILY CLOSE SIGNAL" if todo_positions else "24/5 LIVE REFRESH"
     print(f"[{mode_tag}] NY={now_ny.strftime('%H:%M')} | GOLD(GC=F)=${live_px_map['GOLD']:.2f} SILVER(SI=F)=${live_px_map['SILVER']:.2f} | Ledger Eq=${st['equity']:,.2f} | Live VIX/3M={vr_live:.4f} ({reg_live})")
 
