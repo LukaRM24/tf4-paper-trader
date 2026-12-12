@@ -67,7 +67,7 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-12 20:36 TRT",
+    "updated_trt": "2026-12-12 21:05 TRT",
     "equity": 100529.39,
     "last_equity": 100529.39,
     "buying_power": 374311.87,
@@ -117,12 +117,6 @@
           "side": "buy",
           "qty": 59,
           "status": "accepted"
-        },
-        {
-          "type": "market",
-          "side": "buy",
-          "qty": 59,
-          "status": "accepted"
         }
       ],
       "QQQ": [
@@ -131,21 +125,9 @@
           "side": "sell",
           "qty": 8,
           "status": "accepted"
-        },
-        {
-          "type": "market",
-          "side": "sell",
-          "qty": 8,
-          "status": "accepted"
         }
       ],
       "SPY": [
-        {
-          "type": "market",
-          "side": "sell",
-          "qty": 9,
-          "status": "accepted"
-        },
         {
           "type": "market",
           "side": "sell",
