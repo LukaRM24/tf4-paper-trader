@@ -67,10 +67,10 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-12 05:35 TRT",
-    "equity": 100544.81,
+    "updated_trt": "2026-12-12 06:05 TRT",
+    "equity": 100529.69,
     "last_equity": 100401.73,
-    "buying_power": 374355.41,
+    "buying_power": 374313.07,
     "positions": {
       "GLD": {
         "qty": 15,
@@ -85,10 +85,10 @@
         "qty": 8,
         "side": "LONG",
         "avg_entry": 634.6187,
-        "px": 642.46,
-        "mkt_val": 5139.68,
-        "upnl": 62.73,
-        "upnl_pct": 1.24
+        "px": 640.57,
+        "mkt_val": 5124.56,
+        "upnl": 47.61,
+        "upnl_pct": 0.94
       },
       "SLV": {
         "qty": -59,
@@ -112,12 +112,6 @@
     "stops": {},
     "pending_orders": {
       "SLV": [
-        {
-          "type": "market",
-          "side": "buy",
-          "qty": 59,
-          "status": "accepted"
-        },
         {
           "type": "market",
           "side": "buy",
