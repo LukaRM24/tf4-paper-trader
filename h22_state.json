@@ -2,10 +2,10 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 1154.186844399382,
-  "equity": 1145.3500229572535,
+  "equity": 1145.5778390277733,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499185,
-  "last_bar_utc": "2026-12-12 09:59 UTC",
+  "last_bucket": 499186,
+  "last_bar_utc": "2026-12-12 10:59 UTC",
   "positions": {
     "SOLUSDT": {
       "side": -1,
@@ -25,7 +25,7 @@
       "lev": 0.1729076691813843,
       "entry_fee": 0.1111348829069642,
       "funding_accrued": 0.22819628602422154,
-      "hours_held": 111
+      "hours_held": 112
     },
     "DOGEUSDT": {
       "side": -1,
@@ -45,15 +45,15 @@
       "lev": 0.18094604028733993,
       "entry_fee": 0.12734471066203884,
       "funding_accrued": 0.039387719007768614,
-      "hours_held": 105
+      "hours_held": 106
     },
     "BTCUSDT": {
       "side": -1,
       "entry_utc": "2026-12-08 14:59 UTC",
       "entry_px": 46694.41,
-      "last_px": 47671.15,
+      "last_px": 47658.77,
       "peak_px": 45649.23,
-      "last_upnl": -4.762347378607767,
+      "last_upnl": -4.701985500782362,
       "stop_px": 53432.431350425366,
       "trail_act_px": 42651.59718974479,
       "stop_dist": 0.1443003852158184,
@@ -65,15 +65,15 @@
       "lev": 0.19403967604190847,
       "entry_fee": 0.10245177885272595,
       "funding_accrued": 0.13211270718368848,
-      "hours_held": 91
+      "hours_held": 92
     },
     "XRPUSDT": {
       "side": 1,
       "entry_utc": "2026-12-09 15:59 UTC",
       "entry_px": 0.8254,
-      "last_px": 0.7801,
+      "last_px": 0.7807,
       "peak_px": 0.8264,
-      "last_upnl": -12.642791548416634,
+      "last_upnl": -12.475337355722393,
       "stop_px": 0.713452674125815,
       "trail_act_px": 0.892568395524511,
       "stop_dist": 0.13562796931691906,
@@ -85,7 +85,7 @@
       "lev": 0.20644709303707837,
       "entry_fee": 0.1266986330956887,
       "funding_accrued": -0.06924195479254931,
-      "hours_held": 66
+      "hours_held": 67
     }
   },
   "total_trades": 7,
