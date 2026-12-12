@@ -681,7 +681,126 @@ def _update_tf4_brake(st: dict, eq: float, ts_lbl: str, events: list) -> float:
     return 0.55 if brake_on else 1.00
 
 
-def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_diag: dict = None, alpaca_mirror: dict = None):
+def _build_tf4_trade_charts(st: dict, tr_df: pd.DataFrame, feeds: dict = None, live_px_map: dict = None) -> dict:
+    """Build TradingView Lightweight Charts OHLC + Entry/Exit marker payloads for all 4 TF4 assets."""
+    out = {}
+    if not feeds:
+        return out
+    live_px_map = live_px_map or {}
+    for asset in ("GOLD", "SILVER", "SPX", "NSX"):
+        proxy = ASSET_TO_PROXY[asset]
+        df = feeds.get(proxy)
+        if df is None or len(df) == 0:
+            continue
+        sub = df.tail(65)
+        candles = []
+        date_list = []
+        for idx, r in sub.iterrows():
+            ds = pd.Timestamp(idx).strftime("%Y-%m-%d")
+            o, h, l, c = float(r["o"]), float(r["h"]), float(r["l"]), float(r["c"])
+            if not (np.isfinite(o) and np.isfinite(h) and np.isfinite(l) and np.isfinite(c)):
+                continue
+            candles.append({"time": ds, "open": round(o, 4), "high": round(h, 4), "low": round(l, 4), "close": round(c, 4)})
+            date_list.append(ds)
+        if not candles:
+            continue
+        # Reflect live quote on the latest bar so candle close matches Market Watch
+        lpx = live_px_map.get(asset)
+        if lpx is not None and np.isfinite(lpx) and float(lpx) > 0:
+            lp = round(float(lpx), 4)
+            candles[-1]["close"] = lp
+            candles[-1]["high"] = max(candles[-1]["high"], lp)
+            candles[-1]["low"] = min(candles[-1]["low"], lp)
+
+        date_set = set(date_list)
+        def _snap_date(raw_d: str) -> str:
+            d10 = str(raw_d or "")[:10]
+            if d10 in date_set:
+                return d10
+            for cand in date_list:
+                if cand >= d10:
+                    return cand
+            return date_list[-1]
+
+        markers = []
+        closed_cnt = 0
+        net_real = 0.0
+        if len(tr_df) > 0 and "asset" in tr_df.columns:
+            adf = tr_df[tr_df["asset"] == asset]
+            for _, tr in adf.iterrows():
+                closed_cnt += 1
+                side = str(tr["side"]).upper()
+                is_long = (side == "LONG")
+                ent_t = _snap_date(tr["entry_date"])
+                ex_t = _snap_date(tr["exit_date"])
+                ent_px = float(tr["entry_px"])
+                ex_px = float(tr["exit_px"])
+                npnl = float(tr["net_pnl"])
+                net_real += npnl
+                markers.append({
+                    "time": ent_t,
+                    "position": "belowBar" if is_long else "aboveBar",
+                    "color": "#22c55e" if is_long else "#ef4444",
+                    "shape": "arrowUp" if is_long else "arrowDown",
+                    "text": f"{'BUY' if is_long else 'SHORT'} {ent_px:.2f}",
+                    "_ord": 0,
+                })
+                markers.append({
+                    "time": ex_t,
+                    "position": "aboveBar" if is_long else "belowBar",
+                    "color": "#4ade80" if npnl >= 0 else "#f87171",
+                    "shape": "circle",
+                    "text": f"EXIT {npnl:+.2f}$ ({ex_px:.2f})",
+                    "_ord": 1,
+                })
+
+        pos = st.get("positions", {}).get(asset)
+        lines = []
+        open_info = None
+        if pos:
+            is_long = int(pos["side"]) > 0
+            ent_t = _snap_date(pos["entry_date"])
+            ent_px = float(pos["entry_px"])
+            stp_px = float(pos["stop_px"])
+            upnl = float(pos.get("last_upnl", 0.0))
+            markers.append({
+                "time": ent_t,
+                "position": "belowBar" if is_long else "aboveBar",
+                "color": "#38bdf8" if is_long else "#f43f5e",
+                "shape": "arrowUp" if is_long else "arrowDown",
+                "text": f"OPEN {'BUY' if is_long else 'SHORT'} {ent_px:.2f}",
+                "_ord": 2,
+            })
+            lines.append({"price": round(ent_px, 4), "color": "#38bdf8", "style": 2, "title": f"ENTRY {'LONG' if is_long else 'SHORT'}"})
+            lines.append({"price": round(stp_px, 4), "color": "#ef4444", "style": 2, "title": "SL 3xADR"})
+            open_info = {
+                "side": "LONG" if is_long else "SHORT",
+                "entry": round(ent_px, 4),
+                "stop": round(stp_px, 4),
+                "upnl": round(upnl, 2),
+                "entry_date": str(pos["entry_date"]),
+            }
+
+        markers.sort(key=lambda m: (m["time"], m["_ord"]))
+        for m in markers:
+            m.pop("_ord", None)
+
+        out[asset] = {
+            "asset": asset,
+            "ticker": DISPLAY_TICKER[asset],
+            "precision": 2,
+            "minMove": 0.01,
+            "candles": candles,
+            "markers": markers,
+            "lines": lines,
+            "open": open_info,
+            "closed_cnt": closed_cnt,
+            "net_real": round(net_real, 2),
+        }
+    return out
+
+
+def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_diag: dict = None, alpaca_mirror: dict = None, feeds: dict = None, live_px_map: dict = None):
     eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
     intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
     tr_df = pd.read_csv(TRADES_CSV) if os.path.exists(TRADES_CSV) else pd.DataFrame()
@@ -711,7 +830,8 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
                 m5_s = part.replace("5d ", "").strip()
         m5_col = "#008000" if m5_s.startswith("+") else ("#c00000" if m5_s.startswith("-") else "#555")
         mw_rows += (
-            f"<tr><td><b>{a}</b> <span class='muted'>({DISPLAY_TICKER[a]})</span></td>"
+            f"<tr class='mw-click' onclick=\"setChartMode('{a}')\" title='Click to open {a} ({DISPLAY_TICKER[a]}) TradingView Candlestick Trade Chart'>"
+            f"<td><b>{a}</b> <span class='muted'>({DISPLAY_TICKER[a]})</span></td>"
             f"<td class='num'><b>{px_str}</b></td><td class='num' style='color:{m5_col}'>{m5_s}</td><td>{badge}</td></tr>"
         )
 
@@ -1014,6 +1134,7 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
         "D1": {"eq": d1_eq_pts, "ind": d1_vr_pts},
         "nowVixRatio": round(float(macro["vix_ratio"]), 4),
     })
+    trade_charts_json = json.dumps(_build_tf4_trade_charts(st, tr_df, feeds=feeds, live_px_map=live_px_map))
 
     # Classic SVG kept inside container as zero-flicker fallback if CDN is blocked
     plot_src = intra_df if len(intra_df) >= 2 else eq_df
@@ -1258,6 +1379,9 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
   .xr-line{{margin:2px 0;font-family:Consolas,monospace;font-size:10.5px;color:#222}}
   .xr-k{{font-family:Tahoma,sans-serif;font-weight:700;color:#444}}
   .xr-v{{color:#111}}
+  .mw-click{{cursor:pointer}}
+  .mw-click:hover td{{background:#dbeafe!important}}
+  .sym-sep{{display:inline-block;width:1px;height:13px;background:rgba(255,255,255,.35);margin:0 2px}}
   @media(max-width:860px){{.workspace{{grid-template-columns:1fr}}}}
 </style></head><body>
 <div class="mt5-win">
@@ -1314,15 +1438,21 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
       </div>
     </div>
 
-    <!-- RIGHT MAIN PANE: Retro MT5 Lightweight Charts + VIX/VIX3M Sub-Window -->
+    <!-- RIGHT MAIN PANE: Retro MT5 Lightweight Charts + VIX/VIX3M + TradingView Candlestick Trade Charts -->
     <div class="pane">
       <div class="pane-hdr">
-        <span>TF4_EQUITY, <span id="tfLbl">{plot_mode}</span> — Interactive MT5 Equity &amp; VIX/VIX3M</span>
-        <span style="display:flex;align-items:center;gap:4px">
-          <button id="btnH1" class="tf-btn active" onclick="setChartTF('H1')">H1 Live</button>
+        <span id="chartTitleHdr">TF4_EQUITY, <span id="tfLbl">{plot_mode}</span> — Interactive Equity &amp; Trade Charts</span>
+        <span style="display:flex;align-items:center;gap:3px;flex-wrap:wrap">
+          <button id="btnModeEQ" class="tf-btn active" onclick="setChartMode('EQUITY')">Equity</button>
+          <button id="btnModeGOLD" class="tf-btn" onclick="setChartMode('GOLD')">GOLD</button>
+          <button id="btnModeSILVER" class="tf-btn" onclick="setChartMode('SILVER')">SILVER</button>
+          <button id="btnModeSPX" class="tf-btn" onclick="setChartMode('SPX')">SPX</button>
+          <button id="btnModeNSX" class="tf-btn" onclick="setChartMode('NSX')">NSX</button>
+          <span class="sym-sep"></span>
+          <button id="btnH1" class="tf-btn active" onclick="setChartTF('H1')">H1</button>
           <button id="btnD1" class="tf-btn" onclick="setChartTF('D1')">D1</button>
           <button class="tf-btn" onclick="resetChartZoom()">Fit</button>
-          <span style="margin-left:6px;font-weight:400">Signal Close: {st.get('last_date','—')}</span>
+          <span style="margin-left:5px;font-weight:400">Close: {st.get('last_date','—')}</span>
         </span>
       </div>
       <div class="pane-body" style="background:#000;padding:2px">
@@ -1334,6 +1464,12 @@ def build_dashboard(st: dict, macro: dict, alpaca_summary: dict = None, live_dia
           <div class="lwc-shell">
             <div id="hudInd" class="lwc-hud-sub"></div>
             <div id="lwcInd" style="width:100%;height:110px"></div>
+          </div>
+        </div>
+        <div id="lwcTradeWrap" style="display:none">
+          <div class="lwc-shell">
+            <div id="hudTrade" class="lwc-hud" style="color:#e2e8f0"></div>
+            <div id="lwcTrade" style="width:100%;height:346px"></div>
           </div>
         </div>
         <div id="svgFallback">{svg_chart}</div>
@@ -1576,16 +1712,112 @@ function closeExitInfo(btn){{
     eqChart.timeScale().fitContent();
     indChart.timeScale().fitContent();
     setHud(curStats.last, curStats.lastInd, '');
-    document.getElementById('tfLbl').textContent = tf === 'H1' ? 'H1 Live' : 'D1';
+    const tfLbl = document.getElementById('tfLbl');
+    if (tfLbl) tfLbl.textContent = tf === 'H1' ? 'H1 Live' : 'D1';
     document.getElementById('btnH1').classList.toggle('active', tf === 'H1');
     document.getElementById('btnD1').classList.toggle('active', tf === 'D1');
   }};
-  window.resetChartZoom = function() {{ eqChart.timeScale().fitContent(); indChart.timeScale().fitContent(); }};
+
+  // --- TradingView Candlestick Trade Charts (Entries, Exits & Live Stop Lines) ---
+  const TRADE_DATA = {trade_charts_json};
+  const tradeWrap = document.getElementById('lwcTradeWrap');
+  const tradeEl = document.getElementById('lwcTrade');
+  const hudTrade = document.getElementById('hudTrade');
+  let tradeChart = null, candleSeries = null, activeLines = [], curMode = 'EQUITY';
+  let curTradeAsset = null, candleByT = new Map();
+
+  function ensureTradeChart() {{
+    if (tradeChart || !tradeEl) return;
+    tradeChart = LightweightCharts.createChart(tradeEl, {{
+      width: Math.max(tradeEl.clientWidth || wrap.clientWidth || 680, 320),
+      height: 346,
+      layout: {{ background: {{ type: 'solid', color: '#0d1117' }}, textColor: '#cbd5e1', fontFamily: 'Consolas, monospace', fontSize: 10.5 }},
+      grid: {{ vertLines: {{ color: '#1e293b', style: 1 }}, horzLines: {{ color: '#1e293b', style: 1 }} }},
+      crosshair: {{ mode: 0, vertLine: {{ color: '#64748b', style: 2, labelBackgroundColor: '#1e293b' }}, horzLine: {{ color: '#64748b', style: 2, labelBackgroundColor: '#1e293b' }} }},
+      rightPriceScale: {{ borderColor: '#334155', scaleMargins: {{ top: 0.14, bottom: 0.12 }} }},
+      timeScale: {{ borderColor: '#334155', timeVisible: false, rightOffset: 4 }},
+    }});
+    candleSeries = tradeChart.addCandlestickSeries({{
+      upColor: '#26a69a', downColor: '#ef5350',
+      borderUpColor: '#26a69a', borderDownColor: '#ef5350',
+      wickUpColor: '#26a69a', wickDownColor: '#ef5350',
+    }});
+    tradeChart.subscribeCrosshairMove(param => {{
+      if (!curTradeAsset || !TRADE_DATA[curTradeAsset]) return;
+      const td = TRADE_DATA[curTradeAsset];
+      const bar = (param && param.time && candleByT.has(param.time)) ? candleByT.get(param.time) : td.candles[td.candles.length - 1];
+      renderTradeHud(td, bar);
+    }});
+  }}
+
+  function renderTradeHud(td, bar) {{
+    if (!hudTrade || !bar) return;
+    const p = td.precision || 2;
+    let posTxt = `FLAT · Closed:${{td.closed_cnt}} (${{td.net_real >= 0 ? '+' : ''}}$${{td.net_real.toFixed(2)}})`;
+    if (td.open) {{
+      const sgn = td.open.upnl >= 0 ? '+' : '';
+      posTxt = `OPEN ${{td.open.side}} @ ${{td.open.entry.toFixed(p)}} | SL ${{td.open.stop.toFixed(p)}} | uPnL ${{sgn}}$${{td.open.upnl.toFixed(2)}}`;
+    }}
+    hudTrade.textContent = `${{td.asset}} (${{td.ticker}}) D1 [${{bar.time}}]  O:${{bar.open.toFixed(p)}} H:${{bar.high.toFixed(p)}} L:${{bar.low.toFixed(p)}} C:${{bar.close.toFixed(p)}}  |  ${{posTxt}}`;
+  }}
+
+  window.setChartMode = function(mode) {{
+    curMode = mode;
+    ['EQUITY', 'GOLD', 'SILVER', 'SPX', 'NSX'].forEach(m => {{
+      const b = document.getElementById(m === 'EQUITY' ? 'btnModeEQ' : 'btnMode' + m);
+      if (b) b.classList.toggle('active', m === mode);
+    }});
+    const isEq = (mode === 'EQUITY');
+    document.getElementById('btnH1').style.display = isEq ? '' : 'none';
+    document.getElementById('btnD1').style.display = isEq ? '' : 'none';
+    const hdr = document.getElementById('chartTitleHdr');
+    if (isEq) {{
+      wrap.style.display = 'block';
+      if (tradeWrap) tradeWrap.style.display = 'none';
+      if (hdr) hdr.innerHTML = `TF4_EQUITY, <span id="tfLbl">${{curTF === 'H1' ? 'H1 Live' : 'D1'}}</span> — Interactive Equity &amp; Trade Charts`;
+      eqChart.applyOptions({{ width: wrap.clientWidth }});
+      indChart.applyOptions({{ width: wrap.clientWidth }});
+      eqChart.timeScale().fitContent();
+      indChart.timeScale().fitContent();
+      return;
+    }}
+    const td = TRADE_DATA[mode];
+    if (!td || !td.candles || td.candles.length < 2) return;
+    wrap.style.display = 'none';
+    if (tradeWrap) tradeWrap.style.display = 'block';
+    ensureTradeChart();
+    curTradeAsset = mode;
+    candleByT = new Map(td.candles.map(c => [c.time, c]));
+    candleSeries.applyOptions({{ priceFormat: {{ type: 'price', precision: td.precision || 2, minMove: td.minMove || 0.01 }} }});
+    candleSeries.setData(td.candles);
+    candleSeries.setMarkers(td.markers || []);
+    for (const pl of activeLines) {{ try {{ candleSeries.removePriceLine(pl); }} catch(_) {{}} }}
+    activeLines = [];
+    for (const ln of (td.lines || [])) {{
+      activeLines.push(candleSeries.createPriceLine({{
+        price: ln.price, color: ln.color, lineWidth: 1, lineStyle: ln.style ?? 2,
+        axisLabelVisible: true, title: ln.title,
+      }}));
+    }}
+    if (hdr) hdr.textContent = `${{td.asset}} (${{td.ticker}}), D1 — TradingView Entries, Exits & Stop-Loss`;
+    tradeChart.applyOptions({{ width: tradeWrap.clientWidth || wrap.clientWidth }});
+    tradeChart.timeScale().fitContent();
+    renderTradeHud(td, td.candles[td.candles.length - 1]);
+  }};
+
+  window.resetChartZoom = function() {{
+    if (curMode === 'EQUITY') {{ eqChart.timeScale().fitContent(); indChart.timeScale().fitContent(); }}
+    else if (tradeChart) {{ tradeChart.timeScale().fitContent(); }}
+  }};
 
   new ResizeObserver(() => {{
-    const w = wrap.clientWidth;
-    if (w > 50) {{ eqChart.applyOptions({{ width: w }}); indChart.applyOptions({{ width: w }}); }}
-  }}).observe(wrap);
+    const w = (curMode === 'EQUITY' ? wrap.clientWidth : (tradeWrap ? tradeWrap.clientWidth : 0)) || wrap.clientWidth;
+    if (w > 50) {{
+      eqChart.applyOptions({{ width: w }});
+      indChart.applyOptions({{ width: w }});
+      if (tradeChart) tradeChart.applyOptions({{ width: w }});
+    }}
+  }}).observe(wrap.parentElement || wrap);
 
   setChartTF(curTF);
 }})();
@@ -1964,7 +2196,7 @@ def run_paper_step(use_alpaca: bool = False):
         aligned, vix_s, vix3m_s, vix20_s, tlt20_s, last_i,
         live_px_map=live_px_map, live_vix_val=vix_live, live_vix3m_val=vix3m_live,
     )
-    build_dashboard(st, macro_live, alpaca_summary=alpaca_acct, live_diag=live_diag, alpaca_mirror=alpaca_mirror)
+    build_dashboard(st, macro_live, alpaca_summary=alpaca_acct, live_diag=live_diag, alpaca_mirror=alpaca_mirror, feeds=feeds, live_px_map=live_px_map)
     mode_tag = "DAILY CLOSE SIGNAL" if todo_positions else "24/5 LIVE REFRESH"
     print(f"[{mode_tag}] NY={now_ny.strftime('%H:%M')} | GOLD(GC=F)=${live_px_map['GOLD']:.2f} SILVER(SI=F)=${live_px_map['SILVER']:.2f} | Ledger Eq=${st['equity']:,.2f} | Live VIX/3M={vr_live:.4f} ({reg_live})")
 

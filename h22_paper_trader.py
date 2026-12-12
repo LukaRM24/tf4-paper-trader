@@ -1054,7 +1054,150 @@ def _update_h22_brake(st: dict, eq: float, now_ts_sec: int, ts_lbl: str, events:
     return DD_MULT if (cool_until is not None and now_ts_sec < int(cool_until)) else 1.0
 
 
-def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, binance_summary: Optional[Dict] = None):
+def _build_h22_trade_charts(st: dict, tr_df: pd.DataFrame, aligned: Optional[Dict] = None, live_px: Optional[Dict] = None) -> Dict:
+    """Build TradingView Lightweight Charts 1H OHLC + Entry/Exit marker payloads for all 6 H22 coins."""
+    out: Dict = {}
+    if not aligned:
+        return out
+    live_px = live_px or {}
+    TRT_OFFSET_SEC = 3 * 3600
+    for a in PERP_6:
+        ab = aligned.get(a)
+        if not ab or len(ab.get("c", [])) == 0:
+            continue
+        n = len(ab["c"])
+        start_i = max(0, n - 320)
+        last_c = float(ab["c"][-1])
+        prec = 5 if last_c < 0.2 else (4 if last_c < 5.0 else 2)
+        min_move = 10 ** (-prec)
+
+        candles = []
+        t_list = []
+        for i in range(start_i, n):
+            ts_trt = int(ab["ts_end"][i]) * 60 + TRT_OFFSET_SEC
+            o, h, l, c = float(ab["o"][i]), float(ab["h"][i]), float(ab["l"][i]), float(ab["c"][i])
+            if not (np.isfinite(o) and np.isfinite(h) and np.isfinite(l) and np.isfinite(c)):
+                continue
+            candles.append({
+                "time": ts_trt,
+                "open": round(o, prec), "high": round(h, prec),
+                "low": round(l, prec), "close": round(c, prec),
+            })
+            t_list.append(ts_trt)
+        if not candles:
+            continue
+        # Append or update live forming 1H price if available
+        lpx = live_px.get(a)
+        if lpx is not None and np.isfinite(lpx) and float(lpx) > 0:
+            lp = round(float(lpx), prec)
+            candles[-1]["close"] = lp
+            candles[-1]["high"] = max(candles[-1]["high"], lp)
+            candles[-1]["low"] = min(candles[-1]["low"], lp)
+
+        def _snap_utc(raw_s: str) -> Optional[int]:
+            s = str(raw_s or "").replace(" UTC", "").strip()
+            if not s:
+                return None
+            try:
+                dt = datetime.strptime(s[:16], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+                target = int(dt.timestamp()) + TRT_OFFSET_SEC
+            except Exception:
+                return None
+            if target < t_list[0] - 3600:
+                return None
+            best = min(t_list, key=lambda tv: abs(tv - target))
+            return best
+
+        markers = []
+        closed_cnt = 0
+        net_real = 0.0
+        if len(tr_df) > 0 and "asset" in tr_df.columns:
+            adf = tr_df[tr_df["asset"] == a]
+            for _, tr in adf.iterrows():
+                closed_cnt += 1
+                side = str(tr["side"]).upper()
+                is_long = (side == "LONG")
+                ent_t = _snap_utc(tr["entry_utc"])
+                ex_t = _snap_utc(tr["exit_utc"])
+                ent_px = float(tr["entry_px"])
+                ex_px = float(tr["exit_px"])
+                npnl = float(tr["net_pnl"])
+                xr = str(tr.get("exit_reason", "EXIT")).replace("_STOP", "").replace("_LOSS", "")
+                net_real += npnl
+                if ent_t is not None:
+                    markers.append({
+                        "time": ent_t,
+                        "position": "belowBar" if is_long else "aboveBar",
+                        "color": "#22c55e" if is_long else "#ef4444",
+                        "shape": "arrowUp" if is_long else "arrowDown",
+                        "text": f"{'BUY' if is_long else 'SHORT'} {ent_px:.{prec}f}",
+                        "_ord": 0,
+                    })
+                if ex_t is not None:
+                    markers.append({
+                        "time": ex_t,
+                        "position": "aboveBar" if is_long else "belowBar",
+                        "color": "#4ade80" if npnl >= 0 else "#f87171",
+                        "shape": "circle",
+                        "text": f"{xr} {npnl:+.2f}$ ({ex_px:.{prec}f})",
+                        "_ord": 1,
+                    })
+
+        pos = st.get("positions", {}).get(a)
+        lines = []
+        open_info = None
+        if pos:
+            is_long = int(pos["side"]) > 0
+            ent_t = _snap_utc(pos.get("entry_utc", ""))
+            ent_px = float(pos["entry_px"])
+            stp_px = float(pos["stop_px"])
+            tr_arm = float(pos.get("trail_act_px", 0.0))
+            tr_on = bool(pos.get("trail_active", False))
+            upnl = float(pos.get("last_upnl", 0.0))
+            if ent_t is not None:
+                markers.append({
+                    "time": ent_t,
+                    "position": "belowBar" if is_long else "aboveBar",
+                    "color": "#38bdf8" if is_long else "#f43f5e",
+                    "shape": "arrowUp" if is_long else "arrowDown",
+                    "text": f"OPEN {'BUY' if is_long else 'SHORT'} {ent_px:.{prec}f}",
+                    "_ord": 2,
+                })
+            lines.append({"price": round(ent_px, prec), "color": "#38bdf8", "style": 2, "title": f"ENTRY {'LONG' if is_long else 'SHORT'}"})
+            lines.append({"price": round(stp_px, prec), "color": "#f59e0b" if tr_on else "#ef4444", "style": 2, "title": "TRAIL SL" if tr_on else "HARD SL"})
+            if not tr_on and tr_arm > 0:
+                lines.append({"price": round(tr_arm, prec), "color": "#a855f7", "style": 3, "title": "TRAIL ARM"})
+            open_info = {
+                "side": "LONG" if is_long else "SHORT",
+                "entry": round(ent_px, prec),
+                "stop": round(stp_px, prec),
+                "trail_arm": round(tr_arm, prec),
+                "trail_on": tr_on,
+                "upnl": round(upnl, 2),
+                "hrs": int(pos.get("hours_held", 0)),
+            }
+
+        markers.sort(key=lambda m: (m["time"], m["_ord"]))
+        for m in markers:
+            m.pop("_ord", None)
+
+        short_sym = a.replace("USDT", "")
+        out[short_sym] = {
+            "asset": a,
+            "short": short_sym,
+            "precision": prec,
+            "minMove": min_move,
+            "candles": candles,
+            "markers": markers,
+            "lines": lines,
+            "open": open_info,
+            "closed_cnt": closed_cnt,
+            "net_real": round(net_real, 2),
+        }
+    return out
+
+
+def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, binance_summary: Optional[Dict] = None, aligned: Optional[Dict] = None, live_px: Optional[Dict] = None):
     eq_df = pd.read_csv(EQUITY_CSV) if os.path.exists(EQUITY_CSV) else pd.DataFrame()
     intra_df = pd.read_csv(INTRADAY_CSV) if os.path.exists(INTRADAY_CSV) else pd.DataFrame()
     tr_df = pd.read_csv(TRADES_CSV) if os.path.exists(TRADES_CSV) else pd.DataFrame()
@@ -1075,8 +1218,10 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
         badge = ("<span class='tag-buy'>BUY</span>" if p["side"] > 0 else "<span class='tag-sell'>SELL</span>") if p else "<span class='tag-flat'>FLAT</span>"
         rcol = "#008000" if d["ret24_pct"] >= 0 else "#c00000"
         px_fmt = f"{d['px']:,.4f}" if d["px"] < 5 else f"{d['px']:,.2f}"
+        short_sym = a.replace("USDT", "")
         mw_rows += (
-            f"<tr><td><b>{a.replace('USDT','')}</b> <span class='muted'>#{d['rank']}</span></td>"
+            f"<tr class='mw-click' onclick=\"setChartMode('{short_sym}')\" title='Click to open {a} 1H TradingView Candlestick Trade Chart'>"
+            f"<td><b>{short_sym}</b> <span class='muted'>#{d['rank']}</span></td>"
             f"<td class='num'><b>{px_fmt}</b></td>"
             f"<td class='num' style='color:{rcol}'>{d['ret24_pct']:+.1f}%</td>"
             f"<td>{badge}</td></tr>"
@@ -1274,6 +1419,7 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
         "D1": {"eq": d1_eq_pts, "ind": d1_zo_pts},
         "nowZOFI": round(float(mean_z_ofi), 4),
     })
+    trade_charts_json = json.dumps(_build_h22_trade_charts(st, tr_df, aligned=aligned, live_px=live_px))
 
     # Classic SVG kept inside container as zero-flicker fallback if CDN is blocked
     plot_src = intra_df if len(intra_df) >= 2 else eq_df
@@ -1436,6 +1582,9 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
   .xr-line{{margin:2px 0;font-family:Consolas,monospace;font-size:10.5px;color:#222}}
   .xr-k{{font-family:Tahoma,sans-serif;font-weight:700;color:#444}}
   .xr-v{{color:#111}}
+  .mw-click{{cursor:pointer}}
+  .mw-click:hover td{{background:#dbeafe!important}}
+  .sym-sep{{display:inline-block;width:1px;height:13px;background:rgba(255,255,255,.35);margin:0 2px}}
   @media(max-width:860px){{.workspace{{grid-template-columns:1fr}}}}
 </style></head><body>
 <div class="mt5-win">
@@ -1493,12 +1642,20 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
 
     <div class="pane">
       <div class="pane-hdr">
-        <span>H22_PERP6, <span id="tfLbl">{plot_mode}</span> — Interactive MT5 Equity &amp; Real Order-Flow (zOFI24)</span>
-        <span style="display:flex;align-items:center;gap:4px">
-          <button id="btnH1" class="tf-btn active" onclick="setChartTF('H1')">H1 Live</button>
+        <span id="chartTitleHdr">H22_PERP6, <span id="tfLbl">{plot_mode}</span> — Interactive Equity &amp; 1H Trade Charts</span>
+        <span style="display:flex;align-items:center;gap:3px;flex-wrap:wrap">
+          <button id="btnModeEQ" class="tf-btn active" onclick="setChartMode('EQUITY')">Equity</button>
+          <button id="btnModeBTC" class="tf-btn" onclick="setChartMode('BTC')">BTC</button>
+          <button id="btnModeETH" class="tf-btn" onclick="setChartMode('ETH')">ETH</button>
+          <button id="btnModeSOL" class="tf-btn" onclick="setChartMode('SOL')">SOL</button>
+          <button id="btnModeBNB" class="tf-btn" onclick="setChartMode('BNB')">BNB</button>
+          <button id="btnModeXRP" class="tf-btn" onclick="setChartMode('XRP')">XRP</button>
+          <button id="btnModeDOGE" class="tf-btn" onclick="setChartMode('DOGE')">DOGE</button>
+          <span class="sym-sep"></span>
+          <button id="btnH1" class="tf-btn active" onclick="setChartTF('H1')">H1</button>
           <button id="btnD1" class="tf-btn" onclick="setChartTF('D1')">D1</button>
           <button class="tf-btn" onclick="resetChartZoom()">Fit</button>
-          <span style="margin-left:6px;font-weight:400">Last 1H Close: {st.get('last_bar_utc','—')}</span>
+          <span style="margin-left:5px;font-weight:400">1H: {st.get('last_bar_utc','—')}</span>
         </span>
       </div>
       <div class="pane-body" style="background:#000;padding:2px">
@@ -1510,6 +1667,12 @@ def build_h22_dashboard(st: dict, diag: Dict, mean_z_ofi: float, src_lbl: str, b
           <div class="lwc-shell">
             <div id="hudInd" class="lwc-hud-sub"></div>
             <div id="lwcInd" style="width:100%;height:110px"></div>
+          </div>
+        </div>
+        <div id="lwcTradeWrap" style="display:none">
+          <div class="lwc-shell">
+            <div id="hudTrade" class="lwc-hud" style="color:#e2e8f0"></div>
+            <div id="lwcTrade" style="width:100%;height:346px"></div>
           </div>
         </div>
         <div id="svgFallback">{svg_chart}</div>
@@ -1751,16 +1914,114 @@ function closeExitInfo(btn){{
     eqChart.timeScale().fitContent();
     indChart.timeScale().fitContent();
     setHud(curStats.last, curStats.lastInd, '');
-    document.getElementById('tfLbl').textContent = tf === 'H1' ? 'H1 Live' : 'D1';
+    const tfLbl = document.getElementById('tfLbl');
+    if (tfLbl) tfLbl.textContent = tf === 'H1' ? 'H1 Live' : 'D1';
     document.getElementById('btnH1').classList.toggle('active', tf === 'H1');
     document.getElementById('btnD1').classList.toggle('active', tf === 'D1');
   }};
-  window.resetChartZoom = function() {{ eqChart.timeScale().fitContent(); indChart.timeScale().fitContent(); }};
+
+  // --- TradingView 1H Candlestick Trade Charts (Entries, Exits, Hard SL & Trail Arm) ---
+  const TRADE_DATA = {trade_charts_json};
+  const tradeWrap = document.getElementById('lwcTradeWrap');
+  const tradeEl = document.getElementById('lwcTrade');
+  const hudTrade = document.getElementById('hudTrade');
+  let tradeChart = null, candleSeries = null, activeLines = [], curMode = 'EQUITY';
+  let curTradeAsset = null, candleByT = new Map();
+
+  function ensureTradeChart() {{
+    if (tradeChart || !tradeEl) return;
+    tradeChart = LightweightCharts.createChart(tradeEl, {{
+      width: Math.max(tradeEl.clientWidth || wrap.clientWidth || 680, 320),
+      height: 346,
+      layout: {{ background: {{ type: 'solid', color: '#0d1117' }}, textColor: '#cbd5e1', fontFamily: 'Consolas, monospace', fontSize: 10.5 }},
+      grid: {{ vertLines: {{ color: '#1e293b', style: 1 }}, horzLines: {{ color: '#1e293b', style: 1 }} }},
+      crosshair: {{ mode: 0, vertLine: {{ color: '#64748b', style: 2, labelBackgroundColor: '#1e293b' }}, horzLine: {{ color: '#64748b', style: 2, labelBackgroundColor: '#1e293b' }} }},
+      rightPriceScale: {{ borderColor: '#334155', scaleMargins: {{ top: 0.14, bottom: 0.12 }} }},
+      timeScale: {{ borderColor: '#334155', timeVisible: true, secondsVisible: false, rightOffset: 5 }},
+    }});
+    candleSeries = tradeChart.addCandlestickSeries({{
+      upColor: '#26a69a', downColor: '#ef5350',
+      borderUpColor: '#26a69a', borderDownColor: '#ef5350',
+      wickUpColor: '#26a69a', wickDownColor: '#ef5350',
+    }});
+    tradeChart.subscribeCrosshairMove(param => {{
+      if (!curTradeAsset || !TRADE_DATA[curTradeAsset]) return;
+      const td = TRADE_DATA[curTradeAsset];
+      const bar = (param && param.time && candleByT.has(param.time)) ? candleByT.get(param.time) : td.candles[td.candles.length - 1];
+      renderTradeHud(td, bar);
+    }});
+  }}
+
+  function renderTradeHud(td, bar) {{
+    if (!hudTrade || !bar) return;
+    const p = td.precision || 2;
+    const dt = new Date(bar.time * 1000).toISOString().slice(5, 16).replace('T', ' ') + ' TRT';
+    let posTxt = `FLAT · Closed:${{td.closed_cnt}} (${{td.net_real >= 0 ? '+' : ''}}$${{td.net_real.toFixed(2)}})`;
+    if (td.open) {{
+      const sgn = td.open.upnl >= 0 ? '+' : '';
+      const trLbl = td.open.trail_on ? `TRAIL SL ${{td.open.stop.toFixed(p)}}` : `SL ${{td.open.stop.toFixed(p)}} | Arm ${{td.open.trail_arm.toFixed(p)}}`;
+      posTxt = `OPEN ${{td.open.side}} (${{td.open.hrs}}h) @ ${{td.open.entry.toFixed(p)}} | ${{trLbl}} | ${{sgn}}$${{td.open.upnl.toFixed(2)}}`;
+    }}
+    hudTrade.textContent = `${{td.asset}} 1H [${{dt}}]  O:${{bar.open.toFixed(p)}} H:${{bar.high.toFixed(p)}} L:${{bar.low.toFixed(p)}} C:${{bar.close.toFixed(p)}}  |  ${{posTxt}}`;
+  }}
+
+  window.setChartMode = function(mode) {{
+    curMode = mode;
+    ['EQUITY', 'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE'].forEach(m => {{
+      const b = document.getElementById(m === 'EQUITY' ? 'btnModeEQ' : 'btnMode' + m);
+      if (b) b.classList.toggle('active', m === mode);
+    }});
+    const isEq = (mode === 'EQUITY');
+    document.getElementById('btnH1').style.display = isEq ? '' : 'none';
+    document.getElementById('btnD1').style.display = isEq ? '' : 'none';
+    const hdr = document.getElementById('chartTitleHdr');
+    if (isEq) {{
+      wrap.style.display = 'block';
+      if (tradeWrap) tradeWrap.style.display = 'none';
+      if (hdr) hdr.innerHTML = `H22_PERP6, <span id="tfLbl">${{curTF === 'H1' ? 'H1 Live' : 'D1'}}</span> — Interactive Equity &amp; 1H Trade Charts`;
+      eqChart.applyOptions({{ width: wrap.clientWidth }});
+      indChart.applyOptions({{ width: wrap.clientWidth }});
+      eqChart.timeScale().fitContent();
+      indChart.timeScale().fitContent();
+      return;
+    }}
+    const td = TRADE_DATA[mode];
+    if (!td || !td.candles || td.candles.length < 2) return;
+    wrap.style.display = 'none';
+    if (tradeWrap) tradeWrap.style.display = 'block';
+    ensureTradeChart();
+    curTradeAsset = mode;
+    candleByT = new Map(td.candles.map(c => [c.time, c]));
+    candleSeries.applyOptions({{ priceFormat: {{ type: 'price', precision: td.precision || 2, minMove: td.minMove || 0.01 }} }});
+    candleSeries.setData(td.candles);
+    candleSeries.setMarkers(td.markers || []);
+    for (const pl of activeLines) {{ try {{ candleSeries.removePriceLine(pl); }} catch(_) {{}} }}
+    activeLines = [];
+    for (const ln of (td.lines || [])) {{
+      activeLines.push(candleSeries.createPriceLine({{
+        price: ln.price, color: ln.color, lineWidth: 1, lineStyle: ln.style ?? 2,
+        axisLabelVisible: true, title: ln.title,
+      }}));
+    }}
+    if (hdr) hdr.textContent = `${{td.asset}}, 1H — TradingView Entries, Exits, Hard SL & Trail Arm`;
+    tradeChart.applyOptions({{ width: tradeWrap.clientWidth || wrap.clientWidth }});
+    tradeChart.timeScale().fitContent();
+    renderTradeHud(td, td.candles[td.candles.length - 1]);
+  }};
+
+  window.resetChartZoom = function() {{
+    if (curMode === 'EQUITY') {{ eqChart.timeScale().fitContent(); indChart.timeScale().fitContent(); }}
+    else if (tradeChart) {{ tradeChart.timeScale().fitContent(); }}
+  }};
 
   new ResizeObserver(() => {{
-    const w = wrap.clientWidth;
-    if (w > 50) {{ eqChart.applyOptions({{ width: w }}); indChart.applyOptions({{ width: w }}); }}
-  }}).observe(wrap);
+    const w = (curMode === 'EQUITY' ? wrap.clientWidth : (tradeWrap ? tradeWrap.clientWidth : 0)) || wrap.clientWidth;
+    if (w > 50) {{
+      eqChart.applyOptions({{ width: w }});
+      indChart.applyOptions({{ width: w }});
+      if (tradeChart) tradeChart.applyOptions({{ width: w }});
+    }}
+  }}).observe(wrap.parentElement || wrap);
 
   setChartTF(curTF);
 }})();
@@ -2011,7 +2272,7 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
         st["history_events"] = (st.get("history_events", []) + all_events)[-100:]
     save_state(st)
     append_intraday_csv(datetime.now(timezone.utc).astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT"), st["equity"], mean_z_ofi)
-    build_h22_dashboard(st, diag, mean_z_ofi, src_lbl, binance_summary=broker_summary)
+    build_h22_dashboard(st, diag, mean_z_ofi, src_lbl, binance_summary=broker_summary, aligned=aligned, live_px=live_px)
     print(f"[H22 1H LIVE] Bar={st.get('last_bar_utc')} | Feed={src_lbl} | Open={len(st['positions'])} | Eq=${st['equity']:,.2f} | Mean zOFI={mean_z_ofi:+.3f}")
 
 
