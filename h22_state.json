@@ -2,18 +2,18 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 1154.0837246885212,
-  "equity": 1146.9676543854173,
+  "equity": 1148.2418542842613,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499212,
-  "last_bar_utc": "2026-12-13 12:59 UTC",
+  "last_bucket": 499213,
+  "last_bar_utc": "2026-12-13 13:59 UTC",
   "positions": {
     "SOLUSDT": {
       "side": -1,
       "entry_utc": "2026-12-07 18:59 UTC",
       "entry_px": 59.66,
-      "last_px": 57.45,
+      "last_px": 57.33,
       "peak_px": 55.96,
-      "last_upnl": 7.485084912211325,
+      "last_upnl": 7.891514862195667,
       "stop_px": 69.32110993172677,
       "trail_act_px": 53.86333404096393,
       "stop_dist": 0.1619361369716188,
@@ -25,15 +25,15 @@
       "lev": 0.1729076691813843,
       "entry_fee": 0.1111348829069642,
       "funding_accrued": 0.27711786147986717,
-      "hours_held": 138
+      "hours_held": 139
     },
     "DOGEUSDT": {
       "side": -1,
       "entry_utc": "2026-12-08 00:59 UTC",
       "entry_px": 0.04833,
-      "last_px": 0.04789,
+      "last_px": 0.04786,
       "peak_px": 0.04594,
-      "last_upnl": 1.9322599038311805,
+      "last_upnl": 2.0640048972742266,
       "stop_px": 0.05580869363624135,
       "trail_act_px": 0.04384278381825519,
       "stop_dist": 0.15474226435425925,
@@ -45,15 +45,15 @@
       "lev": 0.18094604028733993,
       "entry_fee": 0.12734471066203884,
       "funding_accrued": 0.08435738116622327,
-      "hours_held": 132
+      "hours_held": 133
     },
     "BTCUSDT": {
       "side": -1,
       "entry_utc": "2026-12-08 14:59 UTC",
       "entry_px": 46694.41,
-      "last_px": 47813.65,
+      "last_px": 47809.7,
       "peak_px": 45649.23,
-      "last_upnl": -5.45714282207441,
+      "last_upnl": -5.4378835799572425,
       "stop_px": 53432.431350425366,
       "trail_act_px": 42651.59718974479,
       "stop_dist": 0.1443003852158184,
@@ -65,15 +65,15 @@
       "lev": 0.19403967604190847,
       "entry_fee": 0.10245177885272595,
       "funding_accrued": 0.13589886958884587,
-      "hours_held": 118
+      "hours_held": 119
     },
     "XRPUSDT": {
       "side": 1,
       "entry_utc": "2026-12-09 15:59 UTC",
       "entry_px": 0.8254,
-      "last_px": 0.7835,
+      "last_px": 0.7841,
       "peak_px": 0.8264,
-      "last_upnl": -11.693884456482506,
+      "last_upnl": -11.526430263788233,
       "stop_px": 0.713452674125815,
       "trail_act_px": 0.892568395524511,
       "stop_dist": 0.13562796931691906,
@@ -85,15 +85,15 @@
       "lev": 0.20644709303707837,
       "entry_fee": 0.1266986330956887,
       "funding_accrued": -0.12515521338343216,
-      "hours_held": 93
+      "hours_held": 94
     },
     "ETHUSDT": {
       "side": 1,
       "entry_utc": "2026-12-12 14:59 UTC",
       "entry_px": 1471.71,
-      "last_px": 1475.96,
+      "last_px": 1479.74,
       "peak_px": 1497.8,
-      "last_upnl": 0.6176121594105699,
+      "last_upnl": 1.1669236800157317,
       "stop_px": 1251.396473111114,
       "trail_act_px": 1603.898116133332,
       "stop_dist": 0.14969900788123086,
@@ -105,7 +105,7 @@
       "lev": 0.18704198776130043,
       "entry_fee": 0.09624134023688434,
       "funding_accrued": -0.04864251205217106,
-      "hours_held": 22
+      "hours_held": 23
     }
   },
   "total_trades": 7,
