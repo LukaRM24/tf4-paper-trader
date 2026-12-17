@@ -2220,6 +2220,20 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
 
     # 4. Reconcile real Crypto Perps Paper Broker (Hyperliquid Testnet > Bybit Demo > Binance Testnet)
     broker_summary = None
+    def _append_broker_logs(tag: str, logs: List[str], keywords: Tuple[str, ...]):
+        recent_norm = {" ".join(e.split()) for e in (st.get("history_events", []) + all_events)[-20:]}
+        for x in logs:
+            if not any(k in x for k in keywords):
+                continue
+            ev_str = f"[{tag}] " + " ".join(str(x).split())
+            is_err = any(w in ev_str.lower() for w in ("error", "403", "block", "fail"))
+            if is_err and ev_str in recent_norm:
+                continue
+            if not is_err and all_events and all_events[-1] == ev_str:
+                continue
+            all_events.append(ev_str)
+            recent_norm.add(ev_str)
+
     if use_hyperliquid:
         hl_pk = os.environ.get("HYPERLIQUID_TESTNET_PRIVATE_KEY", "").strip()
         hl_addr = os.environ.get("HYPERLIQUID_TESTNET_ADDRESS", "").strip() or None
@@ -2230,14 +2244,7 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
             for l in b_logs:
                 print(f"  {l}")
             if b_logs:
-                prev_evs = st.get("history_events", [])
-                last_ev = prev_evs[-1] if prev_evs else ""
-                for x in b_logs:
-                    if any(k in x for k in ("BUY", "SELL", "CLOSED", "Armed", "error", "USDC")):
-                        ev_str = f"[HL] {x}"
-                        if ev_str != last_ev:
-                            all_events.append(ev_str)
-                            last_ev = ev_str
+                _append_broker_logs("HL", b_logs, ("BUY", "SELL", "CLOSED", "Armed", "error", "USDC"))
     elif use_bybit:
         y_key = os.environ.get("BYBIT_DEMO_API_KEY", "").strip()
         y_sec = os.environ.get("BYBIT_DEMO_API_SECRET", "").strip()
@@ -2248,14 +2255,7 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
             for l in b_logs:
                 print(f"  {l}")
             if b_logs:
-                prev_evs = st.get("history_events", [])
-                last_ev = prev_evs[-1] if prev_evs else ""
-                for x in b_logs:
-                    if any(k in x for k in ("Buy", "Sell", "CLOSED", "Armed", "error")):
-                        ev_str = f"[BYBIT] {x}"
-                        if ev_str != last_ev:
-                            all_events.append(ev_str)
-                            last_ev = ev_str
+                _append_broker_logs("BYBIT", b_logs, ("Buy", "Sell", "CLOSED", "Armed", "error"))
     elif use_binance:
         b_key = os.environ.get("BINANCE_TESTNET_API_KEY", "").strip()
         b_sec = os.environ.get("BINANCE_TESTNET_API_SECRET", "").strip()
@@ -2266,10 +2266,22 @@ def run_h22_step(use_binance: bool = False, use_bybit: bool = False, use_hyperli
             for l in b_logs:
                 print(f"  {l}")
             if b_logs:
-                all_events.extend([f"[BINANCE] {x}" for x in b_logs if any(k in x for k in ("OPEN", "CLOSED", "BUY", "SELL", "Armed"))])
+                _append_broker_logs("BINANCE", b_logs, ("OPEN", "CLOSED", "BUY", "SELL", "Armed", "error"))
 
-    if all_events:
-        st["history_events"] = (st.get("history_events", []) + all_events)[-100:]
+    # Prune historical duplicate broker error spam while preserving every real trade event
+    merged_evs = st.get("history_events", []) + all_events
+    cleaned_evs: List[str] = []
+    seen_err = set()
+    for ev in reversed(merged_evs):
+        norm_ev = " ".join(str(ev).split())
+        if any(w in norm_ev.lower() for w in ("auth/wallet error", "http 403", "cloudfront")):
+            if norm_ev in seen_err:
+                continue
+            seen_err.add(norm_ev)
+        cleaned_evs.append(norm_ev if "\n" in str(ev) else ev)
+    cleaned_evs.reverse()
+    if all_events or len(cleaned_evs) != len(st.get("history_events", [])):
+        st["history_events"] = cleaned_evs[-100:]
     save_state(st)
     append_intraday_csv(datetime.now(timezone.utc).astimezone(TR_TZ).strftime("%Y-%m-%d %H:%M TRT"), st["equity"], mean_z_ofi)
     build_h22_dashboard(st, diag, mean_z_ofi, src_lbl, binance_summary=broker_summary, aligned=aligned, live_px=live_px)

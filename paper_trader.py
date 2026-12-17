@@ -302,8 +302,20 @@ def sync_alpaca_paper(asset: str, side_int: int, target_lev: float, px_now: floa
     alp_lev = min(target_lev, 1.5) if side_int != 0 else 0.0
     target_qty = int(round((trade_eq * alp_lev) / max(px_now, 1.0))) * side_int if side_int != 0 else 0
 
-    # 1. Target is FLAT -> cancel all orders & close any open position
+    def _has_queued_close() -> bool:
+        if cur_qty == 0:
+            return False
+        close_side = "buy" if cur_qty < 0 else "sell"
+        return any(
+            str(o.get("side", "")).lower() == close_side
+            and int(round(abs(float(o.get("qty", 0.0) or 0.0)))) == abs(cur_qty)
+            for o in pending_entries
+        )
+
+    # 1. Target is FLAT -> cancel all orders & close any open position (avoid overnight re-cancel churn!)
     if target_qty == 0:
+        if cur_qty != 0 and _has_queued_close():
+            return f"Alpaca {sym}: Close order already queued for open bell ({cur_qty} sh -> FLAT)", ac_data
         for od in open_orders:
             alpaca_req("DELETE", f"/orders/{od['id']}")
         if cur_qty != 0:
@@ -313,6 +325,8 @@ def sync_alpaca_paper(asset: str, side_int: int, target_lev: float, px_now: floa
 
     # 2. Crossing zero (Long <-> Short flip) -> cancel orders & close old leg first
     if cur_qty != 0 and ((cur_qty > 0 and target_qty < 0) or (cur_qty < 0 and target_qty > 0)):
+        if _has_queued_close():
+            return f"Alpaca {sym}: Flip step 1 close already queued ({cur_qty} sh); next run after fill opens {target_qty} sh", ac_data
         for od in open_orders:
             alpaca_req("DELETE", f"/orders/{od['id']}")
         c_code, _ = alpaca_req("DELETE", f"/positions/{sym}")
