@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 1012.3739426279876,
-  "equity": 1013.748995161036,
+  "equity": 1015.7206964289788,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-16",
   "cur_state": {
@@ -17,8 +17,8 @@
       "side": 1,
       "entry_date": "2026-11-30",
       "entry_px": 3665.800048828125,
-      "last_px": 3700.2,
-      "last_upnl": 9.405049331475935,
+      "last_px": 3703.9,
+      "last_upnl": 10.416640375678192,
       "stop_px": 3428.055753464502,
       "qty": 0.27340298491950893,
       "notional": 1002.240675467691,
@@ -32,8 +32,8 @@
       "side": 1,
       "entry_date": "2026-12-11",
       "entry_px": 43.834999084472656,
-      "last_px": 43.375,
-      "last_upnl": -8.029996798427568,
+      "last_px": 43.43,
+      "last_upnl": -7.069886574686966,
       "stop_px": 39.98156962491729,
       "qty": 17.456549522556486,
       "notional": 765.2078323393151,
@@ -69,37 +69,37 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-17 10:22 TRT",
-    "equity": 100657.59,
+    "updated_trt": "2026-12-17 10:35 TRT",
+    "equity": 100653.12,
     "last_equity": 100746.69,
-    "buying_power": 375069.85,
+    "buying_power": 375072.47,
     "positions": {
       "GLD": {
         "qty": 20,
         "side": "LONG",
         "avg_entry": 340.6085,
-        "px": 337.35,
-        "mkt_val": 6747.0,
-        "upnl": -65.17,
-        "upnl_pct": -0.96
+        "px": 337.22,
+        "mkt_val": 6744.4,
+        "upnl": -67.77,
+        "upnl_pct": -1.0
       },
       "SLV": {
         "qty": 131,
         "side": "LONG",
         "avg_entry": 38.3399,
-        "px": 39.04,
-        "mkt_val": 5114.24,
-        "upnl": 91.71,
-        "upnl_pct": 1.83
+        "px": 38.99,
+        "mkt_val": 5107.69,
+        "upnl": 85.16,
+        "upnl_pct": 1.7
       },
       "SPY": {
         "qty": -9,
         "side": "SHORT",
         "avg_entry": 700.4067,
-        "px": 701.21,
-        "mkt_val": 6310.89,
-        "upnl": -7.23,
-        "upnl_pct": -0.11
+        "px": 700.69,
+        "mkt_val": 6306.21,
+        "upnl": -2.55,
+        "upnl_pct": -0.04
       }
     },
     "stops": {},
