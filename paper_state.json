@@ -1,52 +1,82 @@
 {
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
-  "cash": 1012.349731004593,
-  "equity": 996.961660796252,
+  "cash": 996.0022953101387,
+  "equity": 996.0022444684541,
   "peak_equity": 1111.046927989839,
-  "last_date": "2026-12-17",
+  "last_date": "2026-12-18",
   "cur_state": {
-    "SPX": 0,
-    "NSX": 0,
-    "GOLD": 1,
-    "SILVER": 1
+    "SPX": 1,
+    "NSX": 1,
+    "GOLD": -1,
+    "SILVER": -1
   },
   "positions": {
+    "SPX": {
+      "proxy": "SPY",
+      "side": 1,
+      "entry_date": "2026-12-18",
+      "entry_px": 727.3900146484375,
+      "last_px": 727.39,
+      "last_upnl": -1.947473319565869e-05,
+      "stop_px": 686.1311670475686,
+      "qty": 1.3294751182521298,
+      "notional": 967.0469257401498,
+      "lev": 0.9696453762518931,
+      "entry_fee": 0.24176173143503746,
+      "roll_accrued": 0.0,
+      "reason": "Contango Equity Drift"
+    },
+    "NSX": {
+      "proxy": "QQQ",
+      "side": 1,
+      "entry_date": "2026-12-18",
+      "entry_px": 677.9000244140625,
+      "last_px": 677.9,
+      "last_upnl": -2.7558317206352594e-05,
+      "stop_px": 629.3057988807001,
+      "qty": 1.1287886717209359,
+      "notional": 765.2058681179396,
+      "lev": 0.7672619726633092,
+      "entry_fee": 0.19130146702948492,
+      "roll_accrued": 0.0,
+      "reason": "Contango Equity Drift"
+    },
     "GOLD": {
       "proxy": "GC",
-      "side": 1,
-      "entry_date": "2026-11-30",
-      "entry_px": 3665.800048828125,
-      "last_px": 3667.3,
-      "last_upnl": 0.4100911276241901,
-      "stop_px": 3428.055753464502,
-      "qty": 0.27340298491950893,
-      "notional": 1002.240675467691,
-      "lev": 1.002240675467691,
-      "entry_fee": 0.25056016886692273,
-      "roll_accrued": 0.23339851346507873,
-      "reason": "Hedge-Stress Zero-Lag Metal Surge"
+      "side": -1,
+      "entry_date": "2026-12-18",
+      "entry_px": 3668.699951171875,
+      "last_px": 3668.7,
+      "last_upnl": -1.0693351828714883e-05,
+      "stop_px": 3919.168671711553,
+      "qty": 0.21899984626791882,
+      "notional": 803.4447253097619,
+      "lev": 0.8056035774833943,
+      "entry_fee": 0.2008611813274405,
+      "roll_accrued": 0.0,
+      "reason": "Contango Lagging Metal Short"
     },
     "SILVER": {
       "proxy": "SI",
-      "side": 1,
-      "entry_date": "2026-12-11",
-      "entry_px": 43.834999084472656,
+      "side": -1,
+      "entry_date": "2026-12-18",
+      "entry_px": 42.93000030517578,
       "last_px": 42.93,
-      "last_upnl": -15.79816133596521,
-      "stop_px": 39.98156962491729,
-      "qty": 17.456549522556486,
-      "notional": 765.2078323393151,
-      "lev": 0.7394127673533418,
-      "entry_fee": 0.19130195808482878,
-      "roll_accrued": 0.06289379443884782,
-      "reason": "Hedge-Stress Zero-Lag Metal Surge"
+      "last_upnl": 6.884717596670035e-06,
+      "stop_px": 45.3614273441969,
+      "qty": 22.55984259975788,
+      "notional": 968.4940496923233,
+      "lev": 0.9710963886192758,
+      "entry_fee": 0.24212351242308083,
+      "roll_accrued": 0.0,
+      "reason": "Contango Lagging Metal Short"
     }
   },
-  "total_trades": 6,
-  "wins": 4,
-  "realized_pnl": 13.087885439448762,
-  "total_fees": 4.0060280306842175,
+  "total_trades": 8,
+  "wins": 5,
+  "realized_pnl": -3.12165679764602,
+  "total_fees": 5.348149673245628,
   "history_events": [
     "[2026-11-30] OPEN LONG GOLD (GLD) @ $332.49 | $1,002.24 (1.00x) | Stop $310.93",
     "[2026-11-30] OPEN LONG SILVER (SLV) @ $38.83 | $615.47 (0.62x) | Stop $34.73",
@@ -63,56 +93,95 @@
     "[2026-12-11] EXIT SILVER @ $43.83 (Net $-2.31)",
     "[2026-12-11] OPEN LONG SILVER (SI) @ $43.83 | $765.21 (0.74x) | Stop $39.98",
     "[2026-12-14] OPEN SHORT SPX (SPY) @ $697.43 | $962.86 (0.98x) | Stop $736.61",
-    "[2026-12-16] EXIT SPX @ $696.15 (Net $+1.26)"
+    "[2026-12-16] EXIT SPX @ $696.15 (Net $+1.26)",
+    "[2026-12-18] OPEN LONG SPX (SPY) @ $727.39 | $967.05 (0.97x) | Stop $686.13",
+    "[2026-12-18] OPEN LONG NSX (QQQ) @ $677.90 | $765.21 (0.77x) | Stop $629.31",
+    "[2026-12-18] EXIT GOLD @ $3668.70 (Net $+0.04)",
+    "[2026-12-18] OPEN SHORT GOLD (GC) @ $3668.70 | $803.44 (0.81x) | Stop $3919.17",
+    "[2026-12-18] EXIT SILVER @ $42.93 (Net $-16.25)",
+    "[2026-12-18] OPEN SHORT SILVER (SI) @ $42.93 | $968.49 (0.97x) | Stop $45.36"
   ],
   "anchor_peak": 1111.046927989839,
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-19 00:05 TRT",
-    "equity": 100447.21,
+    "updated_trt": "2026-12-19 00:35 TRT",
+    "equity": 100467.33,
     "last_equity": 100728.97,
-    "buying_power": 380863.7,
+    "buying_power": 371765.4,
     "positions": {
       "GLD": {
         "qty": 30,
         "side": "LONG",
         "avg_entry": 339.1653,
-        "px": 334.47,
-        "mkt_val": 10034.1,
-        "upnl": -140.86,
-        "upnl_pct": -1.38
+        "px": 334.6927,
+        "mkt_val": 10040.78,
+        "upnl": -134.18,
+        "upnl_pct": -1.32
       },
       "SLV": {
         "qty": 192,
         "side": "LONG",
         "avg_entry": 38.5496,
-        "px": 38.56,
-        "mkt_val": 7403.52,
-        "upnl": 1.99,
-        "upnl_pct": 0.03
+        "px": 38.63,
+        "mkt_val": 7416.96,
+        "upnl": 15.43,
+        "upnl_pct": 0.21
       }
     },
     "stops": {
-      "SLV": {
-        "qty": 192,
+      "QQQ": {
+        "qty": 6,
         "side": "sell",
-        "stop_px": 35.86,
-        "status": "new"
+        "stop_px": 629.31,
+        "status": "held"
       },
-      "GLD": {
-        "qty": 30,
+      "SPY": {
+        "qty": 7,
         "side": "sell",
-        "stop_px": 310.61,
-        "status": "new"
+        "stop_px": 686.13,
+        "status": "held"
       }
     },
-    "pending_orders": {},
+    "pending_orders": {
+      "SLV": [
+        {
+          "type": "market",
+          "side": "sell",
+          "qty": 192,
+          "status": "accepted"
+        }
+      ],
+      "GLD": [
+        {
+          "type": "market",
+          "side": "sell",
+          "qty": 30,
+          "status": "accepted"
+        }
+      ],
+      "QQQ": [
+        {
+          "type": "market",
+          "side": "buy",
+          "qty": 6,
+          "status": "accepted"
+        }
+      ],
+      "SPY": [
+        {
+          "type": "market",
+          "side": "buy",
+          "qty": 7,
+          "status": "accepted"
+        }
+      ]
+    },
     "sync_msgs": {
-      "SPX": "Alpaca SPY: FLAT (0 sh)",
-      "NSX": "Alpaca QQQ: FLAT (0 sh)",
-      "GOLD": "Alpaca GLD: Holding 30 sh \u00b7 GTC Stop LIVE @ $310.61",
-      "SILVER": "Alpaca SLV: Holding 192 sh \u00b7 GTC Stop LIVE @ $35.86"
+      "SPX": "Alpaca SPY OTO BUY 7 sh + Stop @ $686.13: HTTP 200",
+      "NSX": "Alpaca QQQ OTO BUY 6 sh + Stop @ $629.31: HTTP 200",
+      "GOLD": "Alpaca GLD: Flip step 1 \u2014 closing 30 sh (HTTP 200); next run opens -13 sh",
+      "SILVER": "Alpaca SLV: Flip step 1 \u2014 closing 192 sh (HTTP 200); next run opens -132 sh"
     }
   }
 }
