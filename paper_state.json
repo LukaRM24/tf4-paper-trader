@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 996.0022953101387,
-  "equity": 989.6944772091055,
+  "equity": 990.6088730281282,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-18",
   "cur_state": {
@@ -47,8 +47,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3676.9,
-      "last_upnl": -1.7958094327488228,
+      "last_px": 3675.3,
+      "last_upnl": -1.4454096787201727,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 43.13,
-      "last_upnl": -4.5119616352340435,
+      "last_px": 43.105,
+      "last_upnl": -3.947965570239968,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
@@ -105,10 +105,10 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-19 01:05 TRT",
-    "equity": 100490.83,
+    "updated_trt": "2026-12-19 01:08 TRT",
+    "equity": 100487.01,
     "last_equity": 100728.97,
-    "buying_power": 371828.57,
+    "buying_power": 371819.49,
     "positions": {
       "GLD": {
         "qty": 30,
@@ -123,10 +123,10 @@
         "qty": 192,
         "side": "LONG",
         "avg_entry": 38.5496,
-        "px": 38.72,
-        "mkt_val": 7434.24,
-        "upnl": 32.71,
-        "upnl_pct": 0.44
+        "px": 38.7001,
+        "mkt_val": 7430.42,
+        "upnl": 28.89,
+        "upnl_pct": 0.39
       }
     },
     "stops": {
@@ -181,7 +181,7 @@
       "SPX": "Alpaca SPY: Entry order already queued for open bell (1 open)",
       "NSX": "Alpaca QQQ: Entry order already queued for open bell (1 open)",
       "GOLD": "Alpaca GLD: Flip step 1 close already queued (30 sh); next run after fill opens -13 sh",
-      "SILVER": "Alpaca SLV: Flip step 1 close already queued (192 sh); next run after fill opens -131 sh"
+      "SILVER": "Alpaca SLV: Flip step 1 close already queued (192 sh); next run after fill opens -132 sh"
     }
   }
 }
