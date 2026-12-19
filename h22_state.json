@@ -2,18 +2,18 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 1152.6458987194371,
-  "equity": 1124.9748547734825,
+  "equity": 1125.8771326351525,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499352,
-  "last_bar_utc": "2026-12-19 08:59 UTC",
+  "last_bucket": 499353,
+  "last_bar_utc": "2026-12-19 09:59 UTC",
   "positions": {
     "ETHUSDT": {
       "side": 1,
       "entry_utc": "2026-12-12 14:59 UTC",
       "entry_px": 1471.71,
-      "last_px": 1566.43,
+      "last_px": 1566.72,
       "peak_px": 1589.97,
-      "last_upnl": 13.7647585269104,
+      "last_upnl": 13.80690147425841,
       "stop_px": 1251.396473111114,
       "trail_act_px": 1603.898116133332,
       "stop_dist": 0.14969900788123086,
@@ -25,7 +25,7 @@
       "lev": 0.18704198776130043,
       "entry_fee": 0.09624134023688434,
       "funding_accrued": -0.22557259194365928,
-      "hours_held": 162
+      "hours_held": 163
     },
     "BNBUSDT": {
       "side": -1,
@@ -45,15 +45,15 @@
       "lev": 0.20785233682244325,
       "entry_fee": 0.13096553161498461,
       "funding_accrued": 0.2814401650576342,
-      "hours_held": 133
+      "hours_held": 134
     },
     "DOGEUSDT": {
       "side": -1,
       "entry_utc": "2026-12-15 00:59 UTC",
       "entry_px": 0.04572,
-      "last_px": 0.05009,
+      "last_px": 0.05001,
       "peak_px": 0.0426,
-      "last_upnl": -20.38344526604265,
+      "last_upnl": -20.01029294995947,
       "stop_px": 0.05263965406332289,
       "trail_act_px": 0.04156820756200626,
       "stop_dist": 0.1513485140709295,
@@ -65,15 +65,15 @@
       "lev": 0.18500346813367324,
       "entry_fee": 0.12795392918491558,
       "funding_accrued": 0.20965464553497065,
-      "hours_held": 104
+      "hours_held": 105
     },
     "SOLUSDT": {
       "side": -1,
       "entry_utc": "2026-12-15 17:59 UTC",
       "entry_px": 55.35,
-      "last_px": 60.23,
+      "last_px": 60.1,
       "peak_px": 52.97,
-      "last_upnl": -18.280577533887875,
+      "last_upnl": -17.793594935649075,
       "stop_px": 64.04168125530582,
       "trail_act_px": 50.13499124681651,
       "stop_dist": 0.15703127832530828,
@@ -85,7 +85,7 @@
       "lev": 0.17830842554815604,
       "entry_fee": 0.1140382134375783,
       "funding_accrued": 0.22807642687515658,
-      "hours_held": 87
+      "hours_held": 88
     }
   },
   "total_trades": 11,
