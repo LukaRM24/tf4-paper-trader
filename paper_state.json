@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 996.0022953101387,
-  "equity": 989.2724387794397,
+  "equity": 978.9251399787886,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-18",
   "cur_state": {
@@ -47,8 +47,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3677.9,
-      "last_upnl": -2.014809279016742,
+      "last_px": 3685.9,
+      "last_upnl": -3.766808049160092,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 43.139,
-      "last_upnl": -4.715000218631872,
+      "last_px": 43.52,
+      "last_upnl": -13.310300249139628,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
@@ -105,7 +105,7 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-21 02:05 TRT",
+    "updated_trt": "2026-12-21 02:35 TRT",
     "equity": 100423.21,
     "last_equity": 100423.21,
     "buying_power": 371621.5,
@@ -180,8 +180,8 @@
     "sync_msgs": {
       "SPX": "Alpaca SPY: Entry order already queued for open bell (1 open)",
       "NSX": "Alpaca QQQ: Entry order already queued for open bell (1 open)",
-      "GOLD": "Alpaca GLD: Flip step 1 close already queued (30 sh); next run after fill opens -13 sh",
-      "SILVER": "Alpaca SLV: Flip step 1 close already queued (192 sh); next run after fill opens -131 sh"
+      "GOLD": "Alpaca GLD: Flip step 1 close already queued (30 sh); next run after fill opens -12 sh",
+      "SILVER": "Alpaca SLV: Flip step 1 close already queued (192 sh); next run after fill opens -130 sh"
     }
   }
 }
