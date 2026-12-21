@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 996.0022953101387,
-  "equity": 995.0680529102424,
+  "equity": 994.2511548993216,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-18",
   "cur_state": {
@@ -47,8 +47,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3667.3,
-      "last_upnl": 0.306589091423178,
+      "last_px": 3670.0,
+      "last_upnl": -0.28471049350016303,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 42.985,
-      "last_upnl": -1.2407844582690803,
+      "last_px": 42.995,
+      "last_upnl": -1.4663828842666142,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
@@ -105,28 +105,28 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-21 10:35 TRT",
-    "equity": 100476.55,
+    "updated_trt": "2026-12-21 11:05 TRT",
+    "equity": 100421.83,
     "last_equity": 100423.21,
-    "buying_power": 371751.07,
+    "buying_power": 371596.14,
     "positions": {
       "GLD": {
         "qty": 30,
         "side": "LONG",
         "avg_entry": 339.1653,
-        "px": 334.68,
-        "mkt_val": 10040.4,
-        "upnl": -134.56,
-        "upnl_pct": -1.32
+        "px": 333.88,
+        "mkt_val": 10016.4,
+        "upnl": -158.56,
+        "upnl_pct": -1.56
       },
       "SLV": {
         "qty": 192,
         "side": "LONG",
         "avg_entry": 38.5496,
-        "px": 38.68,
-        "mkt_val": 7426.56,
-        "upnl": 25.03,
-        "upnl_pct": 0.34
+        "px": 38.52,
+        "mkt_val": 7395.84,
+        "upnl": -5.69,
+        "upnl_pct": -0.08
       }
     },
     "stops": {
