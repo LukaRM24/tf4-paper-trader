@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 996.0022953101387,
-  "equity": 1021.1226432747393,
+  "equity": 1014.360216935708,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-18",
   "cur_state": {
@@ -17,8 +17,8 @@
       "side": 1,
       "entry_date": "2026-12-18",
       "entry_px": 727.3900146484375,
-      "last_px": 732.21,
-      "last_upnl": 6.408050595242137,
+      "last_px": 729.23,
+      "last_upnl": 2.4462147428507657,
       "stop_px": 686.1311670475686,
       "qty": 1.3294751182521298,
       "notional": 967.0469257401498,
@@ -32,8 +32,8 @@
       "side": 1,
       "entry_date": "2026-12-18",
       "entry_px": 677.9000244140625,
-      "last_px": 679.38,
-      "last_upnl": 1.6705796758297993,
+      "last_px": 673.9,
+      "last_upnl": -4.51518224520095,
       "stop_px": 629.3057988807001,
       "qty": 1.1287886717209359,
       "notional": 765.2058681179396,
@@ -47,8 +47,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3639.3,
-      "last_upnl": 6.438584786924905,
+      "last_px": 3642.9,
+      "last_upnl": 5.650185340360417,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 42.46,
-      "last_upnl": 10.603132906603774,
+      "last_px": 42.275,
+      "last_upnl": 14.776703787559033,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
@@ -105,37 +105,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-21 17:35 TRT",
-    "equity": 100243.73,
+    "updated_trt": "2026-12-21 18:05 TRT",
+    "equity": 100211.39,
     "last_equity": 100423.21,
-    "buying_power": 389271.49,
+    "buying_power": 382845.09,
     "positions": {
       "GLD": {
         "qty": 2,
         "side": "LONG",
         "avg_entry": 339.1653,
-        "px": 332.28,
-        "mkt_val": 664.56,
-        "upnl": -13.77,
-        "upnl_pct": -2.03
+        "px": 331.44,
+        "mkt_val": 662.88,
+        "upnl": -15.45,
+        "upnl_pct": -2.28
       },
       "QQQ": {
-        "qty": 5,
+        "qty": 6,
         "side": "LONG",
-        "avg_entry": 680.484,
-        "px": 679.125,
-        "mkt_val": 3395.62,
-        "upnl": -6.79,
-        "upnl_pct": -0.2
+        "avg_entry": 680.265,
+        "px": 673.7293,
+        "mkt_val": 4042.38,
+        "upnl": -39.21,
+        "upnl_pct": -0.96
+      },
+      "SLV": {
+        "qty": -137,
+        "side": "SHORT",
+        "avg_entry": 38.059,
+        "px": 37.895,
+        "mkt_val": 5191.61,
+        "upnl": 22.46,
+        "upnl_pct": 0.43
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 732.12,
-        "mkt_val": 5124.84,
-        "upnl": -5.47,
-        "upnl_pct": -0.11
+        "px": 729.13,
+        "mkt_val": 5103.91,
+        "upnl": -26.4,
+        "upnl_pct": -0.52
       }
     },
     "stops": {
@@ -143,52 +152,36 @@
         "qty": 137,
         "side": "buy",
         "stop_px": 40.69,
-        "status": "held"
-      },
-      "SPY": {
-        "qty": 7,
-        "side": "sell",
-        "stop_px": 686.13,
         "status": "new"
       },
       "QQQ": {
         "qty": 6,
         "side": "sell",
         "stop_px": 629.31,
-        "status": "held"
+        "status": "new"
+      },
+      "SPY": {
+        "qty": 7,
+        "side": "sell",
+        "stop_px": 686.13,
+        "status": "new"
       }
     },
     "pending_orders": {
-      "SLV": [
-        {
-          "type": "market",
-          "side": "sell",
-          "qty": 137,
-          "status": "pending_new"
-        }
-      ],
       "GLD": [
         {
           "type": "market",
           "side": "sell",
-          "qty": 30,
-          "status": "pending_cancel"
-        }
-      ],
-      "QQQ": [
-        {
-          "type": "market",
-          "side": "buy",
-          "qty": 6,
-          "status": "partially_filled"
+          "qty": 2,
+          "status": "new"
         }
       ]
     },
     "sync_msgs": {
       "SPX": "Alpaca SPY: Holding 7 sh \u00b7 GTC Stop LIVE @ $686.13",
-      "NSX": "Alpaca QQQ: Holding 5 sh \u00b7 Armed GTC Stop @ $629.31 (HTTP 403)",
-      "GOLD": "Alpaca GLD: Flip step 1 \u2014 closing 2 sh (HTTP 403); next run opens -13 sh",
-      "SILVER": "Alpaca SLV OTO SELL 137 sh + Stop @ $40.69: HTTP 200"
+      "NSX": "Alpaca QQQ: Holding 6 sh \u00b7 GTC Stop LIVE @ $629.31",
+      "GOLD": "Alpaca GLD: Flip step 1 \u2014 closing 2 sh (HTTP 200); next run opens -13 sh",
+      "SILVER": "Alpaca SLV: Holding -137 sh \u00b7 GTC Stop LIVE @ $40.69"
     }
   }
 }
