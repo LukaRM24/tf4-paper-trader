@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 996.0022953101387,
-  "equity": 983.8487138723575,
+  "equity": 985.0445102016635,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-18",
   "cur_state": {
@@ -47,8 +47,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3679.9,
-      "last_upnl": -2.4528089715525794,
+      "last_px": 3676.5,
+      "last_upnl": -1.7082094942416355,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 43.36,
-      "last_upnl": -9.700725433178285,
+      "last_px": 43.34,
+      "last_upnl": -9.249528581183217,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
@@ -105,28 +105,28 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-21 05:17 TRT",
-    "equity": 100548.79,
+    "updated_trt": "2026-12-21 05:35 TRT",
+    "equity": 100466.23,
     "last_equity": 100423.21,
-    "buying_power": 371989.19,
+    "buying_power": 371755.49,
     "positions": {
       "GLD": {
         "qty": 30,
         "side": "LONG",
         "avg_entry": 339.1653,
-        "px": 335.36,
-        "mkt_val": 10060.8,
-        "upnl": -114.16,
-        "upnl_pct": -1.12
+        "px": 334.4,
+        "mkt_val": 10032.0,
+        "upnl": -142.96,
+        "upnl_pct": -1.41
       },
       "SLV": {
         "qty": 192,
         "side": "LONG",
         "avg_entry": 38.5496,
-        "px": 38.95,
-        "mkt_val": 7478.4,
-        "upnl": 76.87,
-        "upnl_pct": 1.04
+        "px": 38.67,
+        "mkt_val": 7424.64,
+        "upnl": 23.11,
+        "upnl_pct": 0.31
       }
     },
     "stops": {
@@ -180,7 +180,7 @@
     "sync_msgs": {
       "SPX": "Alpaca SPY: Entry order already queued for open bell (1 open)",
       "NSX": "Alpaca QQQ: Entry order already queued for open bell (1 open)",
-      "GOLD": "Alpaca GLD: Flip step 1 close already queued (30 sh); next run after fill opens -12 sh",
+      "GOLD": "Alpaca GLD: Flip step 1 close already queued (30 sh); next run after fill opens -13 sh",
       "SILVER": "Alpaca SLV: Flip step 1 close already queued (192 sh); next run after fill opens -131 sh"
     }
   }
