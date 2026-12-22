@@ -1,39 +1,19 @@
 {
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
-  "cash": 1163.6701616666307,
-  "equity": 1144.2539264787868,
+  "cash": 1155.2180199821298,
+  "equity": 1146.52725361356,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499415,
-  "last_bar_utc": "2026-12-21 23:59 UTC",
+  "last_bucket": 499416,
+  "last_bar_utc": "2026-12-22 00:59 UTC",
   "positions": {
-    "DOGEUSDT": {
-      "side": -1,
-      "entry_utc": "2026-12-15 00:59 UTC",
-      "entry_px": 0.04572,
-      "last_px": 0.04765,
-      "peak_px": 0.0426,
-      "last_upnl": -9.002299625506243,
-      "stop_px": 0.05263965406332289,
-      "trail_act_px": 0.04156820756200626,
-      "stop_dist": 0.1513485140709295,
-      "trail_dist": 0.18918564258866188,
-      "trail_act": 0.0908091084425577,
-      "trail_active": false,
-      "qty": 4664.403951039501,
-      "notional": 213.256548641526,
-      "lev": 0.18500346813367324,
-      "entry_fee": 0.12795392918491558,
-      "funding_accrued": 0.3372311106287908,
-      "hours_held": 167
-    },
     "SOLUSDT": {
       "side": -1,
       "entry_utc": "2026-12-15 17:59 UTC",
       "entry_px": 55.35,
-      "last_px": 58.13,
+      "last_px": 57.67,
       "peak_px": 52.97,
-      "last_upnl": -10.413935562337779,
+      "last_upnl": -8.690766368569655,
       "stop_px": 64.04168125530582,
       "trail_act_px": 50.13499124681651,
       "stop_dist": 0.15703127832530828,
@@ -44,15 +24,15 @@
       "notional": 207.34220625014237,
       "lev": 0.17830842554815604,
       "entry_fee": 0.1140382134375783,
-      "funding_accrued": 0.3304765222759144,
-      "hours_held": 150
+      "funding_accrued": 0.35121074290092863,
+      "hours_held": 151
     }
   },
-  "total_trades": 13,
+  "total_trades": 14,
   "wins": 8,
-  "realized_pnl": 163.24444617635314,
-  "total_fees": 4.039193621265722,
-  "total_funding": 1.7936017611687187,
+  "realized_pnl": 154.9808474526711,
+  "total_fees": 4.167147550450637,
+  "total_funding": 1.8186970782134522,
   "history_events": [
     "[2026-12-06 12:59 UTC] TRAIL_STOP SOLUSDT @ $61.36 (Net $-2.63)",
     "[2026-12-06 12:59 UTC] TRAIL_STOP DOGEUSDT @ $0.04801 (Net $-6.09)",
@@ -81,7 +61,8 @@
     "[BYBIT] Bybit ETHUSDT: CLOSED 1.56 -> FLAT (rc=0)",
     "[BYBIT] Bybit SOLUSDT: Buy 4.2 -> -33.2 @ 0.18x SL=$64.04 (rc=0 OK)",
     "[BYBIT] Bybit DOGEUSDT: Buy 6804 -> -41486.0 @ 0.19x SL=$0.05263 (rc=0 OK)",
-    "[2026-12-20 19:59 UTC] MAX_HOLD_7D BNBUSDT @ $453.6 (Net $-1.73)"
+    "[2026-12-20 19:59 UTC] MAX_HOLD_7D BNBUSDT @ $453.6 (Net $-1.73)",
+    "[2026-12-22 00:59 UTC] MAX_HOLD_7D DOGEUSDT @ $0.04751 (Net $-8.26)"
   ],
   "anchor_peak": 1258.7767982379066,
   "cool_until_ts": null
