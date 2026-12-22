@@ -1,37 +1,16 @@
 {
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
-  "cash": 1155.2594884233797,
-  "equity": 1149.0785554457332,
+  "cash": 1148.8895968325664,
+  "equity": 1148.8895968325664,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499432,
-  "last_bar_utc": "2026-12-22 16:59 UTC",
-  "positions": {
-    "SOLUSDT": {
-      "side": -1,
-      "entry_utc": "2026-12-15 17:59 UTC",
-      "entry_px": 55.35,
-      "last_px": 57.0,
-      "peak_px": 52.97,
-      "last_upnl": -6.180932977646515,
-      "stop_px": 64.04168125530582,
-      "trail_act_px": 50.13499124681651,
-      "stop_dist": 0.15703127832530828,
-      "trail_dist": 0.19628909790663535,
-      "trail_act": 0.09421876699518496,
-      "trail_active": false,
-      "qty": 3.7460199864524366,
-      "notional": 207.34220625014237,
-      "lev": 0.17830842554815604,
-      "entry_fee": 0.1140382134375783,
-      "funding_accrued": 0.3926791841509571,
-      "hours_held": 167
-    }
-  },
-  "total_trades": 14,
+  "last_bucket": 499433,
+  "last_bar_utc": "2026-12-22 17:59 UTC",
+  "positions": {},
+  "total_trades": 15,
   "wins": 8,
-  "realized_pnl": 154.9808474526711,
-  "total_fees": 4.167147550450637,
+  "realized_pnl": 148.88959683257133,
+  "total_fees": 4.281185763888216,
   "total_funding": 1.8601655194634807,
   "history_events": [
     "[2026-12-06 12:59 UTC] TRAIL_STOP SOLUSDT @ $61.36 (Net $-2.63)",
@@ -62,7 +41,8 @@
     "[BYBIT] Bybit SOLUSDT: Buy 4.2 -> -33.2 @ 0.18x SL=$64.04 (rc=0 OK)",
     "[BYBIT] Bybit DOGEUSDT: Buy 6804 -> -41486.0 @ 0.19x SL=$0.05263 (rc=0 OK)",
     "[2026-12-20 19:59 UTC] MAX_HOLD_7D BNBUSDT @ $453.6 (Net $-1.73)",
-    "[2026-12-22 00:59 UTC] MAX_HOLD_7D DOGEUSDT @ $0.04751 (Net $-8.26)"
+    "[2026-12-22 00:59 UTC] MAX_HOLD_7D DOGEUSDT @ $0.04751 (Net $-8.26)",
+    "[2026-12-22 17:59 UTC] MAX_HOLD_7D SOLUSDT @ $57.02 (Net $-6.09)"
   ],
   "anchor_peak": 1258.7767982379066,
   "cool_until_ts": null
