@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 995.7622821889838,
-  "equity": 1026.8434906326886,
+  "equity": 1024.8296012480346,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-23",
   "cur_state": {
@@ -47,8 +47,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3638.9,
-      "last_upnl": 6.526184725432093,
+      "last_px": 3641.4,
+      "last_upnl": 5.978685109762296,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 42.225,
-      "last_upnl": 15.904695917546862,
+      "last_px": 42.29,
+      "last_upnl": 14.438306148562653,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
@@ -105,54 +105,54 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-24 01:06 TRT",
-    "equity": 100271.56,
+    "updated_trt": "2026-12-24 01:35 TRT",
+    "equity": 100274.81,
     "last_equity": 100268.38,
-    "buying_power": 378245.51,
+    "buying_power": 378258.13,
     "positions": {
       "GLD": {
         "qty": -13,
         "side": "SHORT",
         "avg_entry": 331.51,
-        "px": 331.31,
-        "mkt_val": 4307.03,
-        "upnl": 2.6,
-        "upnl_pct": 0.06
+        "px": 331.91,
+        "mkt_val": 4314.83,
+        "upnl": -5.2,
+        "upnl_pct": -0.12
       },
       "QQQ": {
         "qty": 6,
         "side": "LONG",
         "avg_entry": 680.265,
-        "px": 679.0,
-        "mkt_val": 4074.0,
-        "upnl": -7.59,
-        "upnl_pct": -0.19
+        "px": 679.1,
+        "mkt_val": 4074.6,
+        "upnl": -6.99,
+        "upnl_pct": -0.17
       },
       "SLV": {
         "qty": -145,
         "side": "SHORT",
         "avg_entry": 37.9961,
-        "px": 37.96,
-        "mkt_val": 5504.2,
-        "upnl": 5.24,
-        "upnl_pct": 0.1
+        "px": 37.8961,
+        "mkt_val": 5494.93,
+        "upnl": 14.51,
+        "upnl_pct": 0.26
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 735.53,
-        "mkt_val": 5148.71,
-        "upnl": 18.4,
-        "upnl_pct": 0.36
+        "px": 735.7,
+        "mkt_val": 5149.9,
+        "upnl": 19.59,
+        "upnl_pct": 0.38
       }
     },
     "stops": {
       "SLV": {
-        "qty": 145,
+        "qty": 138,
         "side": "buy",
         "stop_px": 40.69,
-        "status": "new"
+        "status": "accepted"
       },
       "SPY": {
         "qty": 7,
@@ -173,12 +173,21 @@
         "status": "new"
       }
     },
-    "pending_orders": {},
+    "pending_orders": {
+      "SLV": [
+        {
+          "type": "market",
+          "side": "buy",
+          "qty": 7,
+          "status": "accepted"
+        }
+      ]
+    },
     "sync_msgs": {
       "SPX": "Alpaca SPY: Holding 7 sh \u00b7 GTC Stop LIVE @ $686.13",
       "NSX": "Alpaca QQQ: Holding 6 sh \u00b7 GTC Stop LIVE @ $629.31",
       "GOLD": "Alpaca GLD: Holding -13 sh \u00b7 GTC Stop LIVE @ $356.79",
-      "SILVER": "Alpaca SLV: Holding -145 sh \u00b7 GTC Stop LIVE @ $40.69"
+      "SILVER": "Alpaca SLV BUY 7 sh -> -138 sh @ 0.51x ($10k base): HTTP 200 + GTC Stop @ $40.69 (HTTP 200)"
     }
   }
 }
