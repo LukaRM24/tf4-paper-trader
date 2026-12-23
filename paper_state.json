@@ -105,46 +105,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-24 01:35 TRT",
-    "equity": 100274.81,
+    "updated_trt": "2026-12-24 02:05 TRT",
+    "equity": 100267.88,
     "last_equity": 100268.38,
-    "buying_power": 378258.13,
+    "buying_power": 378236.29,
     "positions": {
       "GLD": {
         "qty": -13,
         "side": "SHORT",
         "avg_entry": 331.51,
-        "px": 331.91,
-        "mkt_val": 4314.83,
-        "upnl": -5.2,
-        "upnl_pct": -0.12
+        "px": 331.55,
+        "mkt_val": 4310.15,
+        "upnl": -0.52,
+        "upnl_pct": -0.01
       },
       "QQQ": {
         "qty": 6,
         "side": "LONG",
         "avg_entry": 680.265,
-        "px": 679.1,
-        "mkt_val": 4074.6,
-        "upnl": -6.99,
-        "upnl_pct": -0.17
+        "px": 678.37,
+        "mkt_val": 4070.22,
+        "upnl": -11.37,
+        "upnl_pct": -0.28
       },
       "SLV": {
         "qty": -145,
         "side": "SHORT",
         "avg_entry": 37.9961,
-        "px": 37.8961,
-        "mkt_val": 5494.93,
-        "upnl": 14.51,
-        "upnl_pct": 0.26
+        "px": 37.93,
+        "mkt_val": 5499.85,
+        "upnl": 9.59,
+        "upnl_pct": 0.17
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 735.7,
-        "mkt_val": 5149.9,
-        "upnl": 19.59,
-        "upnl_pct": 0.38
+        "px": 735.48,
+        "mkt_val": 5148.36,
+        "upnl": 18.05,
+        "upnl_pct": 0.35
       }
     },
     "stops": {
@@ -187,7 +187,7 @@
       "SPX": "Alpaca SPY: Holding 7 sh \u00b7 GTC Stop LIVE @ $686.13",
       "NSX": "Alpaca QQQ: Holding 6 sh \u00b7 GTC Stop LIVE @ $629.31",
       "GOLD": "Alpaca GLD: Holding -13 sh \u00b7 GTC Stop LIVE @ $356.79",
-      "SILVER": "Alpaca SLV BUY 7 sh -> -138 sh @ 0.51x ($10k base): HTTP 200 + GTC Stop @ $40.69 (HTTP 200)"
+      "SILVER": "Alpaca SLV: Entry order already queued for open bell (1 open)"
     }
   }
 }
