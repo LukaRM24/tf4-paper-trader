@@ -1,10 +1,10 @@
 {
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
-  "cash": 995.7622821889838,
-  "equity": 1024.9624193185675,
+  "cash": 995.7142795647528,
+  "equity": 1024.9144166943365,
   "peak_equity": 1111.046927989839,
-  "last_date": "2026-12-23",
+  "last_date": "2026-12-24",
   "cur_state": {
     "SPX": 1,
     "NSX": 1,
@@ -24,7 +24,7 @@
       "notional": 967.0469257401498,
       "lev": 0.9696453762518931,
       "entry_fee": 0.24176173143503746,
-      "roll_accrued": 0.06623609080411985,
+      "roll_accrued": 0.07948330896494382,
       "reason": "Contango Equity Drift"
     },
     "NSX": {
@@ -39,7 +39,7 @@
       "notional": 765.2058681179396,
       "lev": 0.7672619726633092,
       "entry_fee": 0.19130146702948492,
-      "roll_accrued": 0.05241136082999587,
+      "roll_accrued": 0.06289363299599504,
       "reason": "Contango Equity Drift"
     },
     "GOLD": {
@@ -54,7 +54,7 @@
       "notional": 803.4447253097619,
       "lev": 0.8056035774833943,
       "entry_fee": 0.2008611813274405,
-      "roll_accrued": 0.05503046063765493,
+      "roll_accrued": 0.06603655276518591,
       "reason": "Contango Lagging Metal Short"
     },
     "SILVER": {
@@ -69,14 +69,14 @@
       "notional": 968.4940496923233,
       "lev": 0.9710963886192758,
       "entry_fee": 0.24212351242308083,
-      "roll_accrued": 0.06633520888303583,
+      "roll_accrued": 0.07960225065964299,
       "reason": "Contango Lagging Metal Short"
     }
   },
   "total_trades": 8,
   "wins": 5,
   "realized_pnl": -3.12165679764602,
-  "total_fees": 5.588162794400433,
+  "total_fees": 5.636165418631394,
   "history_events": [
     "[2026-11-30] OPEN LONG GOLD (GLD) @ $332.49 | $1,002.24 (1.00x) | Stop $310.93",
     "[2026-11-30] OPEN LONG SILVER (SLV) @ $38.83 | $615.47 (0.62x) | Stop $34.73",
@@ -105,46 +105,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-25 00:05 TRT",
-    "equity": 100223.49,
+    "updated_trt": "2026-12-25 00:35 TRT",
+    "equity": 100222.95,
     "last_equity": 100267.97,
-    "buying_power": 378242.46,
+    "buying_power": 378236.22,
     "positions": {
       "GLD": {
         "qty": -13,
         "side": "SHORT",
         "avg_entry": 331.51,
-        "px": 332.8001,
-        "mkt_val": 4326.4,
-        "upnl": -16.77,
-        "upnl_pct": -0.39
+        "px": 332.9853,
+        "mkt_val": 4328.81,
+        "upnl": -19.18,
+        "upnl_pct": -0.45
       },
       "QQQ": {
         "qty": 6,
         "side": "LONG",
         "avg_entry": 680.265,
-        "px": 679.4,
-        "mkt_val": 4076.4,
-        "upnl": -5.19,
-        "upnl_pct": -0.13
+        "px": 679.54,
+        "mkt_val": 4077.24,
+        "upnl": -4.35,
+        "upnl_pct": -0.11
       },
       "SLV": {
         "qty": -138,
         "side": "SHORT",
         "avg_entry": 37.9961,
-        "px": 38.3783,
-        "mkt_val": 5296.21,
-        "upnl": -52.74,
-        "upnl_pct": -1.01
+        "px": 38.3751,
+        "mkt_val": 5295.76,
+        "upnl": -52.3,
+        "upnl_pct": -1.0
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 739.6069,
-        "mkt_val": 5177.25,
-        "upnl": 46.94,
-        "upnl_pct": 0.92
+        "px": 739.69,
+        "mkt_val": 5177.83,
+        "upnl": 47.52,
+        "upnl_pct": 0.93
       }
     },
     "stops": {
