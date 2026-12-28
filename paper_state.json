@@ -1,10 +1,10 @@
 {
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
-  "cash": 995.7142795647528,
-  "equity": 1045.6255383303935,
+  "cash": 995.522269067829,
+  "equity": 1043.5807697726154,
   "peak_equity": 1111.046927989839,
-  "last_date": "2026-12-24",
+  "last_date": "2026-12-28",
   "cur_state": {
     "SPX": 1,
     "NSX": 1,
@@ -17,14 +17,14 @@
       "side": 1,
       "entry_date": "2026-12-18",
       "entry_px": 727.3900146484375,
-      "last_px": 738.64,
-      "last_upnl": 14.956575605603264,
+      "last_px": 738.58,
+      "last_upnl": 14.876807098508209,
       "stop_px": 686.1311670475686,
       "qty": 1.3294751182521298,
       "notional": 967.0469257401498,
       "lev": 0.9696453762518931,
       "entry_fee": 0.24176173143503746,
-      "roll_accrued": 0.07948330896494382,
+      "roll_accrued": 0.1324721816082397,
       "reason": "Contango Equity Drift"
     },
     "NSX": {
@@ -39,7 +39,7 @@
       "notional": 765.2058681179396,
       "lev": 0.7672619726633092,
       "entry_fee": 0.19130146702948492,
-      "roll_accrued": 0.06289363299599504,
+      "roll_accrued": 0.10482272165999174,
       "reason": "Contango Equity Drift"
     },
     "GOLD": {
@@ -47,14 +47,14 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3606.8,
-      "last_upnl": 13.556079790632268,
+      "last_px": 3608.2,
+      "last_upnl": 13.24948000585726,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
       "lev": 0.8056035774833943,
       "entry_fee": 0.2008611813274405,
-      "roll_accrued": 0.06603655276518591,
+      "roll_accrued": 0.11006092127530986,
       "reason": "Contango Lagging Metal Short"
     },
     "SILVER": {
@@ -62,21 +62,21 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 42.02,
-      "last_upnl": 20.52946365049719,
+      "last_px": 42.085,
+      "last_upnl": 19.063073881512977,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
       "lev": 0.9710963886192758,
       "entry_fee": 0.24212351242308083,
-      "roll_accrued": 0.07960225065964299,
+      "roll_accrued": 0.13267041776607166,
       "reason": "Contango Lagging Metal Short"
     }
   },
   "total_trades": 8,
   "wins": 5,
   "realized_pnl": -3.12165679764602,
-  "total_fees": 5.636165418631394,
+  "total_fees": 5.8281759155552395,
   "history_events": [
     "[2026-11-30] OPEN LONG GOLD (GLD) @ $332.49 | $1,002.24 (1.00x) | Stop $310.93",
     "[2026-11-30] OPEN LONG SILVER (SLV) @ $38.83 | $615.47 (0.62x) | Stop $34.73",
@@ -105,46 +105,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-29 00:05 TRT",
-    "equity": 100349.18,
+    "updated_trt": "2026-12-29 00:35 TRT",
+    "equity": 100355.12,
     "last_equity": 100251.97,
-    "buying_power": 378914.49,
+    "buying_power": 378943.98,
     "positions": {
       "GLD": {
         "qty": -13,
         "side": "SHORT",
         "avg_entry": 331.51,
-        "px": 329.103,
-        "mkt_val": 4278.34,
-        "upnl": 31.29,
-        "upnl_pct": 0.73
+        "px": 329.01,
+        "mkt_val": 4277.13,
+        "upnl": 32.5,
+        "upnl_pct": 0.75
       },
       "QQQ": {
         "qty": 6,
         "side": "LONG",
         "avg_entry": 680.265,
-        "px": 679.0591,
-        "mkt_val": 4074.35,
-        "upnl": -7.24,
+        "px": 679.03,
+        "mkt_val": 4074.18,
+        "upnl": -7.41,
         "upnl_pct": -0.18
       },
       "SLV": {
         "qty": -138,
         "side": "SHORT",
         "avg_entry": 37.9914,
-        "px": 37.76,
-        "mkt_val": 5210.88,
-        "upnl": 31.93,
-        "upnl_pct": 0.61
+        "px": 37.73,
+        "mkt_val": 5206.74,
+        "upnl": 36.07,
+        "upnl_pct": 0.69
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 738.8,
-        "mkt_val": 5171.6,
-        "upnl": 41.29,
-        "upnl_pct": 0.8
+        "px": 738.91,
+        "mkt_val": 5172.37,
+        "upnl": 42.06,
+        "upnl_pct": 0.82
       }
     },
     "stops": {
