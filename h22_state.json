@@ -1,39 +1,19 @@
 {
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
-  "cash": 1145.7172423975126,
-  "equity": 1089.858727209034,
+  "cash": 1120.1854740932567,
+  "equity": 1091.8793032516369,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499603,
-  "last_bar_utc": "2026-12-29 19:59 UTC",
+  "last_bucket": 499604,
+  "last_bar_utc": "2026-12-29 20:59 UTC",
   "positions": {
-    "DOGEUSDT": {
-      "side": 1,
-      "entry_utc": "2026-12-22 20:59 UTC",
-      "entry_px": 0.05034,
-      "last_px": 0.04609,
-      "peak_px": 0.05263,
-      "last_upnl": -25.590753485701804,
-      "stop_px": 0.04499752885707475,
-      "trail_act_px": 0.05354548268575515,
-      "stop_dist": 0.10612775413041806,
-      "trail_dist": 0.13265969266302258,
-      "trail_act": 0.06367665247825083,
-      "trail_active": false,
-      "qty": 6021.353761341596,
-      "notional": 303.11494834593594,
-      "lev": 0.2638329646134923,
-      "entry_fee": 0.18186896900756155,
-      "funding_accrued": -0.21117109106416332,
-      "hours_held": 167
-    },
     "ETHUSDT": {
       "side": 1,
       "entry_utc": "2026-12-22 21:59 UTC",
       "entry_px": 1550.32,
-      "last_px": 1535.07,
+      "last_px": 1537.81,
       "peak_px": 1625.73,
-      "last_upnl": -2.6569875759296955,
+      "last_upnl": -2.1796009557298666,
       "stop_px": 1364.6776956903277,
       "trail_act_px": 1661.7053825858034,
       "stop_dist": 0.11974450714024994,
@@ -45,7 +25,7 @@
       "lev": 0.23383118498458713,
       "entry_fee": 0.12154960265061615,
       "funding_accrued": -0.48192256569144387,
-      "hours_held": 166
+      "hours_held": 167
     },
     "BNBUSDT": {
       "side": 1,
@@ -65,15 +45,15 @@
       "lev": 0.3499066253889697,
       "entry_fee": 0.222307162000064,
       "funding_accrued": -0.6982425441518008,
-      "hours_held": 166
+      "hours_held": 167
     },
     "SOLUSDT": {
       "side": 1,
       "entry_utc": "2026-12-22 22:59 UTC",
       "entry_px": 61.79,
-      "last_px": 59.0,
+      "last_px": 59.15,
       "peak_px": 62.69,
-      "last_upnl": -13.279123944287106,
+      "last_upnl": -12.565192549432966,
       "stop_px": 54.944454907367614,
       "trail_act_px": 65.89732705557944,
       "stop_dist": 0.11078726481036394,
@@ -85,15 +65,15 @@
       "lev": 0.2527366304053808,
       "entry_fee": 0.16175067658947145,
       "funding_accrued": -0.5369593096919795,
-      "hours_held": 165
+      "hours_held": 166
     },
     "BTCUSDT": {
       "side": 1,
       "entry_utc": "2026-12-24 17:59 UTC",
       "entry_px": 49602.81,
-      "last_px": 47963.4,
+      "last_px": 48086.9,
       "peak_px": 50704.68,
-      "last_upnl": -10.225044588092578,
+      "last_upnl": -9.45477174198975,
       "stop_px": 44426.45580863704,
       "trail_act_px": 52708.62251481777,
       "stop_dist": 0.10435606755671621,
@@ -105,13 +85,13 @@
       "lev": 0.2683121418386368,
       "entry_fee": 0.13921833145772472,
       "funding_accrued": -0.4173641827474624,
-      "hours_held": 122
+      "hours_held": 123
     }
   },
-  "total_trades": 15,
+  "total_trades": 16,
   "wins": 8,
-  "realized_pnl": 148.88959683257133,
-  "total_fees": 5.107880505593654,
+  "realized_pnl": 122.9647884682439,
+  "total_fees": 5.289749474601216,
   "total_funding": -0.4854941738833693,
   "history_events": [
     "[2026-12-06 12:59 UTC] TRAIL_STOP SOLUSDT @ $61.36 (Net $-2.63)",
@@ -156,7 +136,8 @@
     "[BYBIT] Bybit DOGEUSDT: Buy 59352 -> 59352.0 @ 0.26x SL=$0.04499 (rc=0 OK)",
     "[2026-12-24 17:59 UTC] OPEN LONG BTCUSDT @ $49,602.81 | $309 (0.27x) | Stop $44,426.46 | zOFI=+0.82 Rk=#1",
     "[BYBIT] Bybit Demo auth/wallet error: HTTP 403 { error:The Amazon CloudFront distribution is configured to block access from your country. }",
-    "[BYBIT] Bybit BTCUSDT: Buy 0.061 -> 0.061 @ 0.27x SL=$44426.4 (rc=0 OK)"
+    "[BYBIT] Bybit BTCUSDT: Buy 0.061 -> 0.061 @ 0.27x SL=$44426.4 (rc=0 OK)",
+    "[2026-12-29 20:59 UTC] MAX_HOLD_7D DOGEUSDT @ $0.04613 (Net $-25.92)"
   ],
   "anchor_peak": 1258.7767982379066,
   "cool_until_ts": null
