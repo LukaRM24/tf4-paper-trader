@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 995.474266443598,
-  "equity": 1058.6089410921415,
+  "equity": 1060.7093736466977,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-29",
   "cur_state": {
@@ -17,8 +17,8 @@
       "side": 1,
       "entry_date": "2026-12-18",
       "entry_px": 727.3900146484375,
-      "last_px": 727.325,
-      "last_upnl": -0.0864353574195055,
+      "last_px": 727.92,
+      "last_upnl": 0.7046023379403968,
       "stop_px": 686.1311670475686,
       "qty": 1.3294751182521298,
       "notional": 967.0469257401498,
@@ -32,8 +32,8 @@
       "side": 1,
       "entry_date": "2026-12-18",
       "entry_px": 677.9000244140625,
-      "last_px": 665.93,
-      "last_upnl": -13.51162795881684,
+      "last_px": 667.09,
+      "last_upnl": -12.20223309962046,
       "stop_px": 629.3057988807001,
       "qty": 1.1287886717209359,
       "notional": 765.2058681179396,
@@ -105,46 +105,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-30 22:35 TRT",
-    "equity": 100456.92,
+    "updated_trt": "2026-12-30 23:05 TRT",
+    "equity": 100487.5,
     "last_equity": 100463.19,
-    "buying_power": 379498.7,
+    "buying_power": 379633.17,
     "positions": {
       "GLD": {
         "qty": -13,
         "side": "SHORT",
         "avg_entry": 331.51,
-        "px": 322.51,
-        "mkt_val": 4192.63,
-        "upnl": 117.0,
-        "upnl_pct": 2.71
+        "px": 322.18,
+        "mkt_val": 4188.34,
+        "upnl": 121.29,
+        "upnl_pct": 2.81
       },
       "QQQ": {
         "qty": 6,
         "side": "LONG",
         "avg_entry": 680.265,
-        "px": 665.9882,
-        "mkt_val": 3995.93,
-        "upnl": -85.66,
-        "upnl_pct": -2.1
+        "px": 667.04,
+        "mkt_val": 4002.24,
+        "upnl": -79.35,
+        "upnl_pct": -1.94
       },
       "SLV": {
         "qty": -146,
         "side": "SHORT",
         "avg_entry": 37.9464,
-        "px": 36.49,
-        "mkt_val": 5327.54,
-        "upnl": 212.63,
-        "upnl_pct": 3.84
+        "px": 36.38,
+        "mkt_val": 5311.48,
+        "upnl": 228.69,
+        "upnl_pct": 4.13
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 727.34,
-        "mkt_val": 5091.38,
-        "upnl": -38.93,
-        "upnl_pct": -0.76
+        "px": 727.9,
+        "mkt_val": 5095.3,
+        "upnl": -35.01,
+        "upnl_pct": -0.68
       }
     },
     "stops": {

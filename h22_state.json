@@ -2,18 +2,18 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 1103.3610210704844,
-  "equity": 1095.1603283662753,
+  "equity": 1095.8479606033832,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499626,
-  "last_bar_utc": "2026-12-30 18:59 UTC",
+  "last_bucket": 499627,
+  "last_bar_utc": "2026-12-30 19:59 UTC",
   "positions": {
     "BTCUSDT": {
       "side": 1,
       "entry_utc": "2026-12-24 17:59 UTC",
       "entry_px": 49602.81,
-      "last_px": 48287.97,
+      "last_px": 48398.22,
       "peak_px": 50704.68,
-      "last_upnl": -8.200692704209223,
+      "last_upnl": -7.513060467101233,
       "stop_px": 44426.45580863704,
       "trail_act_px": 52708.62251481777,
       "stop_dist": 0.10435606755671621,
@@ -25,7 +25,7 @@
       "lev": 0.2683121418386368,
       "entry_fee": 0.13921833145772472,
       "funding_accrued": -0.5101764037192789,
-      "hours_held": 145
+      "hours_held": 146
     }
   },
   "total_trades": 19,
