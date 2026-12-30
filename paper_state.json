@@ -2,7 +2,7 @@
   "strategy": "TF4-VTR-CHAMP (Trial N=11)",
   "start_capital": 1000.0,
   "cash": 995.474266443598,
-  "equity": 1060.7093736466977,
+  "equity": 1071.4886038165023,
   "peak_equity": 1111.046927989839,
   "last_date": "2026-12-29",
   "cur_state": {
@@ -17,8 +17,8 @@
       "side": 1,
       "entry_date": "2026-12-18",
       "entry_px": 727.3900146484375,
-      "last_px": 727.92,
-      "last_upnl": 0.7046023379403968,
+      "last_px": 729.56,
+      "last_upnl": 2.8849415318738716,
       "stop_px": 686.1311670475686,
       "qty": 1.3294751182521298,
       "notional": 967.0469257401498,
@@ -32,8 +32,8 @@
       "side": 1,
       "entry_date": "2026-12-18",
       "entry_px": 677.9000244140625,
-      "last_px": 667.09,
-      "last_upnl": -12.20223309962046,
+      "last_px": 669.175,
+      "last_upnl": -9.848708719082397,
       "stop_px": 629.3057988807001,
       "qty": 1.1287886717209359,
       "notional": 765.2058681179396,
@@ -47,8 +47,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 3668.699951171875,
-      "last_px": 3539.8,
-      "last_upnl": 28.229069490582827,
+      "last_px": 3532.4,
+      "last_upnl": 29.84966835296545,
       "stop_px": 3919.168671711553,
       "qty": 0.21899984626791882,
       "notional": 803.4447253097619,
@@ -62,8 +62,8 @@
       "side": -1,
       "entry_date": "2026-12-18",
       "entry_px": 42.93000030517578,
-      "last_px": 40.78,
-      "last_upnl": 48.503668474197006,
+      "last_px": 40.575,
+      "last_upnl": 53.12843620714733,
       "stop_px": 45.3614273441969,
       "qty": 22.55984259975788,
       "notional": 968.4940496923233,
@@ -105,46 +105,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-30 23:05 TRT",
-    "equity": 100487.5,
+    "updated_trt": "2026-12-30 23:35 TRT",
+    "equity": 100488.04,
     "last_equity": 100463.19,
-    "buying_power": 379633.17,
+    "buying_power": 379576.77,
     "positions": {
       "GLD": {
         "qty": -13,
         "side": "SHORT",
         "avg_entry": 331.51,
-        "px": 322.18,
-        "mkt_val": 4188.34,
-        "upnl": 121.29,
-        "upnl_pct": 2.81
+        "px": 322.69,
+        "mkt_val": 4194.97,
+        "upnl": 114.66,
+        "upnl_pct": 2.66
       },
       "QQQ": {
         "qty": 6,
         "side": "LONG",
         "avg_entry": 680.265,
-        "px": 667.04,
-        "mkt_val": 4002.24,
-        "upnl": -79.35,
-        "upnl_pct": -1.94
+        "px": 669.17,
+        "mkt_val": 4015.02,
+        "upnl": -66.57,
+        "upnl_pct": -1.63
       },
       "SLV": {
         "qty": -146,
         "side": "SHORT",
         "avg_entry": 37.9464,
-        "px": 36.38,
-        "mkt_val": 5311.48,
-        "upnl": 228.69,
-        "upnl_pct": 4.13
+        "px": 36.4999,
+        "mkt_val": 5328.99,
+        "upnl": 211.18,
+        "upnl_pct": 3.81
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 727.9,
-        "mkt_val": 5095.3,
-        "upnl": -35.01,
-        "upnl_pct": -0.68
+        "px": 729.6,
+        "mkt_val": 5107.2,
+        "upnl": -23.11,
+        "upnl_pct": -0.45
       }
     },
     "stops": {
