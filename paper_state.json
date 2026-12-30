@@ -105,46 +105,46 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2026-12-31 02:35 TRT",
-    "equity": 100501.49,
+    "updated_trt": "2026-12-31 02:44 TRT",
+    "equity": 100502.83,
     "last_equity": 100463.19,
-    "buying_power": 379639.25,
+    "buying_power": 379653.43,
     "positions": {
       "GLD": {
         "qty": -13,
         "side": "SHORT",
         "avg_entry": 331.51,
-        "px": 322.23,
-        "mkt_val": 4188.99,
-        "upnl": 120.64,
-        "upnl_pct": 2.8
+        "px": 322.12,
+        "mkt_val": 4187.56,
+        "upnl": 122.07,
+        "upnl_pct": 2.83
       },
       "QQQ": {
         "qty": 6,
         "side": "LONG",
         "avg_entry": 680.265,
-        "px": 669.48,
-        "mkt_val": 4016.88,
-        "upnl": -64.71,
-        "upnl_pct": -1.58
+        "px": 669.3014,
+        "mkt_val": 4015.81,
+        "upnl": -65.78,
+        "upnl_pct": -1.61
       },
       "SLV": {
         "qty": -146,
         "side": "SHORT",
         "avg_entry": 37.9464,
-        "px": 36.47,
-        "mkt_val": 5324.62,
-        "upnl": 215.55,
-        "upnl_pct": 3.89
+        "px": 36.45,
+        "mkt_val": 5321.7,
+        "upnl": 218.47,
+        "upnl_pct": 3.94
       },
       "SPY": {
         "qty": 7,
         "side": "LONG",
         "avg_entry": 732.9014,
-        "px": 729.7773,
-        "mkt_val": 5108.44,
-        "upnl": -21.87,
-        "upnl_pct": -0.43
+        "px": 729.5,
+        "mkt_val": 5106.5,
+        "upnl": -23.81,
+        "upnl_pct": -0.46
       }
     },
     "stops": {
