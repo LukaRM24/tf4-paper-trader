@@ -1,19 +1,19 @@
 {
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
-  "cash": 1103.391958477475,
-  "equity": 1099.055852501219,
+  "cash": 1103.3610210704844,
+  "equity": 1097.3785894225093,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499623,
-  "last_bar_utc": "2026-12-30 15:59 UTC",
+  "last_bucket": 499624,
+  "last_bar_utc": "2026-12-30 16:59 UTC",
   "positions": {
     "BTCUSDT": {
       "side": 1,
       "entry_utc": "2026-12-24 17:59 UTC",
       "entry_px": 49602.81,
-      "last_px": 48907.59,
+      "last_px": 48643.63,
       "peak_px": 50704.68,
-      "last_upnl": -4.33610597625594,
+      "last_upnl": -5.982431647974981,
       "stop_px": 44426.45580863704,
       "trail_act_px": 52708.62251481777,
       "stop_dist": 0.10435606755671621,
@@ -24,15 +24,15 @@
       "notional": 309.37406990605496,
       "lev": 0.2683121418386368,
       "entry_fee": 0.13921833145772472,
-      "funding_accrued": -0.47923899672867337,
-      "hours_held": 142
+      "funding_accrued": -0.5101764037192789,
+      "hours_held": 143
     }
   },
   "total_trades": 19,
   "wins": 8,
   "realized_pnl": 104.01041580566844,
   "total_fees": 5.795356915841367,
-  "total_funding": -0.5473689878645803,
+  "total_funding": -0.5783063948551859,
   "history_events": [
     "[2026-12-06 12:59 UTC] TRAIL_STOP SOLUSDT @ $61.36 (Net $-2.63)",
     "[2026-12-06 12:59 UTC] TRAIL_STOP DOGEUSDT @ $0.04801 (Net $-6.09)",
