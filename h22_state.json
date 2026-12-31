@@ -1,19 +1,19 @@
 {
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
-  "cash": 1103.4106261088532,
-  "equity": 1112.5317169013167,
+  "cash": 1103.2827544608963,
+  "equity": 1110.940867220411,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499632,
-  "last_bar_utc": "2026-12-31 00:59 UTC",
+  "last_bucket": 499633,
+  "last_bar_utc": "2026-12-31 01:59 UTC",
   "positions": {
     "BTCUSDT": {
       "side": 1,
       "entry_utc": "2026-12-24 17:59 UTC",
       "entry_px": 49602.81,
-      "last_px": 51065.22,
-      "peak_px": 51169.94,
-      "last_upnl": 9.12109079246347,
+      "last_px": 50822.33,
+      "peak_px": 51691.63,
+      "last_upnl": 7.6061792816139535,
       "stop_px": 44426.45580863704,
       "trail_act_px": 52708.62251481777,
       "stop_dist": 0.10435606755671621,
@@ -25,13 +25,33 @@
       "lev": 0.2683121418386368,
       "entry_fee": 0.13921833145772472,
       "funding_accrued": -0.460571365350542,
-      "hours_held": 151
+      "hours_held": 152
+    },
+    "ETHUSDT": {
+      "side": 1,
+      "entry_utc": "2026-12-31 01:59 UTC",
+      "entry_px": 1641.48,
+      "last_px": 1641.78,
+      "peak_px": 1641.48,
+      "last_upnl": 0.05193347790078998,
+      "stop_px": 1461.7451992248311,
+      "trail_act_px": 1749.3208804651013,
+      "stop_dist": 0.10949557763431104,
+      "trail_dist": 0.1368694720428888,
+      "trail_act": 0.06569734658058662,
+      "trail_active": false,
+      "qty": 0.17311159300265952,
+      "notional": 284.15921768200553,
+      "lev": 0.25571809021833997,
+      "entry_fee": 0.12787164795690248,
+      "funding_accrued": 0.0,
+      "hours_held": 0
     }
   },
   "total_trades": 19,
   "wins": 8,
   "realized_pnl": 104.01041580566844,
-  "total_fees": 5.795356915841367,
+  "total_fees": 5.923228563798269,
   "total_funding": -0.528701356486449,
   "history_events": [
     "[2026-12-06 12:59 UTC] TRAIL_STOP SOLUSDT @ $61.36 (Net $-2.63)",
@@ -80,7 +100,8 @@
     "[2026-12-29 20:59 UTC] MAX_HOLD_7D DOGEUSDT @ $0.04613 (Net $-25.92)",
     "[2026-12-29 21:59 UTC] MAX_HOLD_7D ETHUSDT @ $1540 (Net $-2.51)",
     "[2026-12-29 21:59 UTC] MAX_HOLD_7D BNBUSDT @ $458.6 (Net $-4.64)",
-    "[2026-12-29 22:59 UTC] MAX_HOLD_7D SOLUSDT @ $59.49 (Net $-11.81)"
+    "[2026-12-29 22:59 UTC] MAX_HOLD_7D SOLUSDT @ $59.49 (Net $-11.81)",
+    "[2026-12-31 01:59 UTC] OPEN LONG ETHUSDT @ $1,641.48 | $284 (0.26x) | Stop $1,461.75 | zOFI=+2.09 Rk=#2"
   ],
   "anchor_peak": 1258.7767982379066,
   "cool_until_ts": null
