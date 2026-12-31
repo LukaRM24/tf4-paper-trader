@@ -2,18 +2,18 @@
   "strategy": "L8-H22_ZERO_RUIN (PERP_6 1H)",
   "start_capital": 1000.0,
   "cash": 1102.987365558323,
-  "equity": 1113.20913770487,
+  "equity": 1111.87941476539,
   "peak_equity": 1258.7767982379066,
-  "last_bucket": 499642,
-  "last_bar_utc": "2026-12-31 10:59 UTC",
+  "last_bucket": 499643,
+  "last_bar_utc": "2026-12-31 11:59 UTC",
   "positions": {
     "BTCUSDT": {
       "side": 1,
       "entry_utc": "2026-12-24 17:59 UTC",
       "entry_px": 49602.81,
-      "last_px": 51104.47,
+      "last_px": 51033.52,
       "peak_px": 51691.63,
-      "last_upnl": 9.365894105901008,
+      "last_upnl": 8.923377033585227,
       "stop_px": 44426.45580863704,
       "trail_act_px": 52708.62251481777,
       "stop_dist": 0.10435606755671621,
@@ -25,15 +25,15 @@
       "lev": 0.2683121418386368,
       "entry_fee": 0.13921833145772472,
       "funding_accrued": -0.4915087723411475,
-      "hours_held": 161
+      "hours_held": 162
     },
     "ETHUSDT": {
       "side": 1,
       "entry_utc": "2026-12-31 01:59 UTC",
       "entry_px": 1641.48,
-      "last_px": 1642.24,
+      "last_px": 1639.73,
       "peak_px": 1656.15,
-      "last_upnl": 0.13156481068201967,
+      "last_upnl": -0.3029452877546542,
       "stop_px": 1461.7451992248311,
       "trail_act_px": 1749.3208804651013,
       "stop_dist": 0.10949557763431104,
@@ -45,15 +45,15 @@
       "lev": 0.25571809021833997,
       "entry_fee": 0.12787164795690248,
       "funding_accrued": -0.028415921768200555,
-      "hours_held": 9
+      "hours_held": 10
     },
     "BNBUSDT": {
       "side": 1,
       "entry_utc": "2026-12-31 10:59 UTC",
       "entry_px": 474.0,
-      "last_px": 474.8,
-      "peak_px": 474.0,
-      "last_upnl": 0.7243132299639546,
+      "last_px": 474.3,
+      "peak_px": 475.5,
+      "last_upnl": 0.2716174612364894,
       "stop_px": 439.67384057392695,
       "trail_act_px": 494.5956956556438,
       "stop_dist": 0.07241805786091356,
@@ -65,7 +65,7 @@
       "lev": 0.38664389555678125,
       "entry_fee": 0.23603557381450035,
       "funding_accrued": 0.0,
-      "hours_held": 0
+      "hours_held": 1
     }
   },
   "total_trades": 19,
