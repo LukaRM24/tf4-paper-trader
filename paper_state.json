@@ -105,10 +105,10 @@
   "brake_on": false,
   "trough_eq": 1065.7429567572854,
   "alpaca_mirror": {
-    "updated_trt": "2027-01-01 11:05 TRT",
-    "equity": 100116.03,
-    "last_equity": 100508.52,
-    "buying_power": 378494.05,
+    "updated_trt": "2027-01-01 11:35 TRT",
+    "equity": 100116.02,
+    "last_equity": 100116.02,
+    "buying_power": 378494.01,
     "positions": {
       "GLD": {
         "qty": -13,
@@ -131,11 +131,11 @@
       "SLV": {
         "qty": -132,
         "side": "SHORT",
-        "avg_entry": 37.9464,
+        "avg_entry": 37.9311,
         "px": 38.03,
         "mkt_val": 5019.96,
-        "upnl": -11.04,
-        "upnl_pct": -0.22
+        "upnl": -13.05,
+        "upnl_pct": -0.26
       },
       "SPY": {
         "qty": 7,
